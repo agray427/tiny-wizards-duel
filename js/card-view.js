@@ -23,7 +23,21 @@ const TIMING = { 'Any time!': 'instant', 'Your turn only.': 'sorcery' };
 const COLOR_KEY = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-export const iconStyle = (name) => `--icon:url(icons/${name}.svg)`;
+// A few symbols the kit doesn't have, drawn to sit beside its icons.
+const svgUrl = (body) => 'url(data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${body}</svg>`).replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29') + ')';
+export const CUSTOM_ICONS = {
+  moon: svgUrl('<path d="M58 6a44 44 0 1 0 36 68A36 36 0 1 1 58 6z"/><circle cx="80" cy="22" r="6"/><circle cx="90" cy="44" r="4"/>'),
+  check: svgUrl('<path d="M14 54l24 24 48-52" fill="none" stroke="#000" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>'),
+  cross: svgUrl('<path d="M24 24l52 52M76 24L24 76" stroke="#000" stroke-width="16" stroke-linecap="round"/>'),
+  heart: svgUrl('<path d="M50 92C16 66 3 50 3 30A23 23 0 0 1 50 19a23 23 0 0 1 47 11c0 20-13 36-47 62z"/>'),
+  sound: svgUrl('<path d="M8 36h18l26-22v72L26 64H8z"/><path d="M64 32a24 24 0 0 1 0 36M76 18a42 42 0 0 1 0 64" fill="none" stroke="#000" stroke-width="9" stroke-linecap="round"/>'),
+  mute: svgUrl('<path d="M8 36h18l26-22v72L26 64H8z"/><path d="M66 36l26 28M92 36L66 64" stroke="#000" stroke-width="10" stroke-linecap="round"/>'),
+  play: svgUrl('<path d="M30 14l56 36-56 36z" stroke="#000" stroke-width="10" stroke-linejoin="round"/>'),
+  home: svgUrl('<path d="M50 10L6 48h13v42h24V66h14v24h24V48h13z"/>'),
+  scroll: svgUrl('<rect x="18" y="10" width="64" height="80" rx="10"/><path d="M32 32h36M32 50h36M32 68h24" stroke="#fff" stroke-width="8" stroke-linecap="round"/>'),
+  again: svgUrl('<path d="M50 14a36 36 0 1 0 34 24" fill="none" stroke="#000" stroke-width="13" stroke-linecap="round"/><path d="M50 0l22 16-22 16z"/>'),
+};
+export const iconStyle = (name) => `--icon:${CUSTOM_ICONS[name] || `url(icons/${name}.svg)`}`;
 
 function rows(d) {
   const sents = (d.text.match(/[^.!?]+[.!?]+\)?/g) || [d.text]).map((s) => s.trim()).filter(Boolean);

@@ -1,16 +1,19 @@
-// Screen, input and pacing. The engine yields decisions; the CPU answers its
-// own, and this file turns yours into clicks.
+// Screen, input, sound and pacing. The engine yields decisions; the CPU
+// answers its own, and this file turns yours into taps and drags.
+// Made for small kids: every phase announces itself with a big symbol and a
+// sound, cards are dragged where they go, creatures are pushed up to attack,
+// and a pointing hand shows what to do when nothing happens for a moment.
 import { Game, STEPS } from './engine.js';
 import { decide } from './ai.js';
 import { CARDS, COLORS, deckList } from './cards.js';
-import { cardFace, cardMini, cardBack, iconStyle } from './card-view.js';
+import { cardFace, cardMini, cardBack, iconStyle, CUSTOM_ICONS } from './card-view.js';
+import * as sfx from './sfx.js';
 
 const $ = (s) => document.querySelector(s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const HOVER = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const ORDER = ['W', 'U', 'B', 'R', 'G'];
 const COLOR_KEY = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
-const AVATAR = { W: '#d9a43a', U: '#2f84d6', B: '#7446b0', R: '#d9472e', G: '#3e9b3e' };
 const DECK_INFO = {
   W: { hero: 'W06', blurb: 'Lots of little soldiers, Helpers and a Kind Angel.' },
   U: { hero: 'U05', blurb: 'Flyers that send blockers home and freeze attackers.' },
@@ -18,14 +21,22 @@ const DECK_INFO = {
   R: { hero: 'R07', blurb: 'Zap anything, then let the dragons breathe fire.' },
   G: { hero: 'G07', blurb: 'Huge beasts that stomp right over blockers.' },
 };
-const PHASES = [['main1', 'Main 1'], ['combat', 'Combat'], ['main2', 'Main 2'], ['end', 'End']];
+const YOU = '#4fb4ff', CPU = '#ff7a5c';
+// The path a turn walks along: draw, play, fight, play, sleep.
+const PATH = [['draw', 'draw', 'Draw'], ['main1', 'sorcery', 'Play'], ['combat', 'first-strike', 'Fight'], ['main2', 'sorcery', 'Play'], ['end', 'moon', 'End']];
 const COMBAT_STEPS = new Set(['begin_combat', 'attackers', 'blockers', 'first_damage', 'damage', 'end_combat']);
+const HAND_SVG = '<svg viewBox="0 0 64 80" width="100%" height="100%"><path d="M24 4c4 0 7 3 7 7v25l3-1c3-1 7 1 7 4v1l3-1c3-1 7 1 7 5v1l2-.5c3-.5 6 2 6 6v12c0 14-10 24-24 24h-4c-9 0-15-4-19-12L4 52c-2-3-1-7 2-9 3-2 7-1 9 2l2 3V11c0-4 3-7 7-7z" fill="#fff" stroke="#2B1D14" stroke-width="3.5" stroke-linejoin="round"/><path d="M31 40v12M41 42v10M51 44v8" stroke="#2B1D14" stroke-width="2.5" stroke-linecap="round" opacity=".5"/></svg>';
 
-const S = { game: null, it: null, runId: 0, pending: null, resolve: null, sel: null, myColor: null, picked: null, passUntilTurn: 0, lastTurn: 0, beat: 0, logOpen: false };
+const S = {
+  game: null, it: null, runId: 0, pending: null, resolve: null, sel: null, myColor: null, picked: null,
+  passUntilTurn: 0, lastTurn: 0, lastStepKey: null, beat: 0, logOpen: false, queued: [], pop: new Set(),
+  hintTimer: 0, dragEndedAt: 0, askedBanner: '',
+};
 
-// ---------- storage (per-browser win record) ----------
 function loadRecord() { try { return JSON.parse(localStorage.getItem('tw-record') || '{}'); } catch { return {}; } }
 function saveRecord(r) { try { localStorage.setItem('tw-record', JSON.stringify(r)); } catch { /* private mode */ } }
+document.addEventListener('pointerdown', () => sfx.unlock(), { capture: true });
+document.documentElement.style.setProperty('--heart-mask', CUSTOM_ICONS.heart);
 
 // =============== Menu ===============
 function renderMenu() {
@@ -39,7 +50,7 @@ function renderMenu() {
   }).join('');
   const btn = $('#playBtn');
   btn.disabled = !S.picked;
-  btn.textContent = S.picked ? `Play ${COLORS[S.picked].deck}` : 'Pick a deck';
+  btn.innerHTML = S.picked ? `<i class="bi" style="${iconStyle('play')}"></i>Play ${COLORS[S.picked].deck}` : 'Pick a deck';
   const tot = Object.values(rec).reduce((a, r) => [a[0] + r.w, a[1] + r.l], [0, 0]);
   $('#record').textContent = tot[0] + tot[1] ? `All games: ${tot[0]} won, ${tot[1]} lost` : '';
   const list = $('#deckList');
@@ -54,9 +65,11 @@ $('#decks').addEventListener('click', (e) => {
   const b = e.target.closest('.deck');
   if (!b) return;
   S.picked = b.dataset.color;
+  sfx.play('tap');
   renderMenu();
+  $('#playBtn').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 });
-$('#playBtn').addEventListener('click', () => S.picked && startGame(S.picked));
+$('#playBtn').addEventListener('click', () => { if (S.picked) { sfx.play('cast'); startGame(S.picked); } });
 
 // =============== Game start ===============
 async function startGame(myColor) {
@@ -65,18 +78,22 @@ async function startGame(myColor) {
   const cpuColor = others[Math.floor(Math.random() * others.length)];
   S.game = new Game({ colors: [myColor, cpuColor], names: ['You', 'CPU'], seed: (Math.random() * 2 ** 31) | 0 });
   S.it = S.game.play();
-  S.pending = null; S.passUntilTurn = 0; S.lastTurn = 0; S.sel = null;
+  Object.assign(S, { pending: null, passUntilTurn: 0, lastTurn: 0, lastStepKey: null, sel: null, queued: [], askedBanner: '' });
+  S.pop.clear();
   $('#menu').hidden = true; $('#table').hidden = false;
-  $('#av0').style.setProperty('--av', AVATAR[myColor]);
-  $('#av1').style.setProperty('--av', AVATAR[cpuColor]);
+  for (const [pl, c] of [[0, myColor], [1, cpuColor]]) {
+    $(`#av${pl} .hero`).style.backgroundImage = `url(art/${DECK_INFO[c].hero}.jpg)`;
+    $(`#av${pl}`).style.setProperty('--ring', pl === 0 ? YOU : CPU);
+  }
   $('#name0').textContent = `You · ${COLORS[myColor].deck}`;
   $('#name1').textContent = `CPU · ${COLORS[cpuColor].deck}`;
   render();
-  // reveal the CPU's deck
+  const first = S.game.active === 0;
   await overlay(`<div class="sheet"><h2>Your opponent plays ${COLORS[cpuColor].deck}</h2>
     <div class="cards"><div>${cardFace(DECK_INFO[cpuColor].hero)}</div></div>
-    <p>${DECK_INFO[cpuColor].blurb}<br>${S.game.active === 0 ? 'You go first.' : 'The CPU goes first.'}</p>
-    <div class="row-btns"><button class="btn" data-a="go">Shuffle up</button></div></div>`, { go: () => 'go' });
+    <p>${DECK_INFO[cpuColor].blurb}<br>${first ? 'You go first.' : 'The CPU goes first.'}</p>
+    <div class="row-btns"><button class="btn" data-a="go"><i class="bi" style="${iconStyle('play')}"></i>Shuffle up</button></div></div>`, { go: () => 'go' });
+  sfx.play('draw');
   drive();
 }
 
@@ -88,15 +105,16 @@ async function drive() {
   while (!r.done) {
     if (run !== S.runId) return;
     const d = r.value;
+    await stepCues(d);
     await showFx();
-    if (g.turn !== S.lastTurn && g.turn > 0) { S.lastTurn = g.turn; render(d); await turnBanner(); }
+    if (run !== S.runId) return;
     render(d);
     if (S.beat) { await sleep(S.beat); S.beat = 0; if (run !== S.runId) return; }
     let ans;
     if (d.player === 1) {
       ans = decide(g, d);
       S.beat = cpuBeat(d, ans);
-      if (d.type === 'priority' && ans.kind !== 'pass') await sleep(250);
+      if (d.type === 'priority' && ans.kind !== 'pass') await sleep(300);
     } else if (d.type === 'attackers' && S.passUntilTurn === g.turn) {
       ans = [];
     } else if (d.type === 'priority' && autoPass(d)) {
@@ -104,10 +122,15 @@ async function drive() {
       const top = g.stack[g.stack.length - 1];
       if (top && top.controller === 1) await sleep(top.targets.flat().length ? 1100 : 700);
       else await sleep(g.active === 1 ? 60 : 0);
+    } else if (d.type === 'targets' && queuedTarget(d)) {
+      ans = [queuedTarget(d)];
+      S.queued = [];
     } else {
+      await askBanner(d);
       ans = await ask(d);
       if (run !== S.runId) return;
     }
+    if (d.type === 'priority' && d.player === 0) S.queued = ans.kind === 'cast' ? S.queued : [];
     r = S.it.next(ans);
   }
   await showFx();
@@ -115,16 +138,18 @@ async function drive() {
   gameOver();
 }
 
+function queuedTarget(d) { return S.queued.find((q) => d.options.some((o) => S.game.sameRef(o, q))); }
+
 function cpuBeat(d, ans) {
-  if (d.type === 'priority') return ans.kind === 'land' ? 450 : ans.kind === 'pass' ? 0 : 150;
-  if (d.type === 'attackers') return ans.length ? 900 : 0;
-  if (d.type === 'blockers') return Object.keys(ans).length ? 1000 : 400;
+  if (d.type === 'priority') return ans.kind === 'land' ? 500 : ans.kind === 'pass' ? 0 : 150;
+  if (d.type === 'attackers') return ans.length ? 500 : 0;
+  if (d.type === 'blockers') return Object.keys(ans).length ? 700 : 300;
   if (d.type === 'targets') return 300;
   return 0;
 }
 
-// When to stop for you: like Arena's smart stops. Always at your first main
-// phase; otherwise only when you could do something that matters right now.
+// When to stop for you. Always at your first main phase; otherwise only when
+// you could do something that matters right now.
 function autoPass(d) {
   const g = S.game;
   const acts = d.actions;
@@ -151,43 +176,87 @@ function autoPass(d) {
 function ask(d) {
   return new Promise((resolve) => {
     S.pending = d;
-    S.sel = { attackers: new Set(), blocks: {}, picked: null, targets: [], cards: new Set() };
-    S.resolve = (ans) => { S.pending = null; S.resolve = null; S.sel = null; closePopover(); resolve(ans); };
+    S.sel = { attackers: new Set(), blocks: {}, picked: null, targets: [] };
+    S.resolve = (ans) => { S.pending = null; S.resolve = null; S.sel = null; closePopover(); clearHint(); resolve(ans); };
     if (d.type === 'mulligan') return mulliganSheet(d);
     if (d.type === 'bottom') return pickCardsSheet(d, 'bottom');
     if (d.type === 'discard') return pickCardsSheet(d, 'discard');
     if (d.type === 'targets' && d.spec === 'graveCreature') return graveTargetSheet(d);
     render(d);
+    scheduleHint();
   });
 }
 function answer(ans) { if (S.resolve) S.resolve(ans); }
+
+// =============== Big symbols for each phase ===============
+async function banner(icon, word, color, ms = 700, sound = null, art = null) {
+  const el = document.createElement('div');
+  el.className = 'phase-banner';
+  el.style.setProperty('--c', color);
+  el.style.animationDuration = `${ms + 350}ms`;
+  el.innerHTML = art
+    ? `<div class="pb-icon art" style="background-image:url(${art})"></div><b>${word}</b>`
+    : `<div class="pb-icon"><i class="mask-icon" style="${iconStyle(icon)}"></i></div><b>${word}</b>`;
+  $('#table').appendChild(el);
+  setTimeout(() => el.remove(), ms + 400);
+  if (sound) sfx.play(sound);
+  await sleep(ms);
+}
+
+async function stepCues(d) {
+  const g = S.game;
+  if (g.turn > 0 && g.turn !== S.lastTurn) {
+    S.lastTurn = g.turn; S.lastStepKey = null;
+    render(d);
+    const mine = g.active === 0;
+    await banner(null, mine ? 'Your turn!' : "CPU's turn", mine ? YOU : CPU, 950, mine ? 'turnYou' : 'turnCpu', `art/${DECK_INFO[g.players[g.active].color].hero}.jpg`);
+  }
+  const key = `${g.turn}:${g.step}`;
+  if (key === S.lastStepKey) return;
+  S.lastStepKey = key;
+  const color = g.active === 0 ? YOU : CPU;
+  if (g.step === 'main1' && g.active === 0 && S.passUntilTurn !== g.turn) await banner('sorcery', 'Play!', color, 600, 'phase');
+  if (g.step === 'end') await banner('moon', 'Night night!', '#6c5ce7', 520, 'night');
+}
+
+// The first time you're asked to attack or block this turn, say so.
+async function askBanner(d) {
+  const g = S.game;
+  const key = `${g.turn}:${d.type}`;
+  if (S.askedBanner === key) return;
+  if (d.type === 'attackers') { S.askedBanner = key; await banner('first-strike', 'Attack?', YOU, 650, 'phase'); }
+  if (d.type === 'blockers') { S.askedBanner = key; await banner('toughness', 'Block!', YOU, 750, 'block'); }
+}
 
 // =============== Rendering ===============
 function render(d = S.pending) {
   const g = S.game;
   if (!g) return;
+  const table = $('#table');
+  table.classList.toggle('turn-you', g.active === 0);
+  table.classList.toggle('turn-cpu', g.active === 1);
   for (const pl of [0, 1]) {
     const P = g.players[pl];
     $(`#life${pl}`).textContent = P.life;
-    $(`#info${pl}`).textContent = `Deck ${P.library.length} · Hand ${P.hand.length}`;
+    $(`#info${pl}`).textContent = `Hand ${P.hand.length}`;
+    $(`#decknum${pl}`).textContent = P.library.length;
     $(`#gy${pl}`).textContent = `Graveyard ${P.graveyard.length}`;
+    $(`#av${pl}`).classList.toggle('active', g.active === pl);
     renderCreatures(pl);
     renderLands(pl);
   }
+  $('#av1').classList.toggle('thinking', !g.over && (!d || d.player === 1) && !S.pending);
   $('#oppHand').innerHTML = g.players[1].hand.map(() => cardBack()).join('');
   renderPhases();
   renderStack();
   renderHand();
   renderAvatars();
   renderActions();
+  S.pop.clear();
   requestAnimationFrame(drawArrows);
   if (S.logOpen) renderLog();
 }
 
-function permState(p) {
-  const g = S.game;
-  return { p: g.power(p), t: g.toughness(p) - p.damage };
-}
 function renderCreatures(pl) {
   const g = S.game;
   const d = S.pending;
@@ -196,6 +265,7 @@ function renderCreatures(pl) {
   el.style.setProperty('--n', Math.max(list.length, 1));
   el.innerHTML = list.map((p) => {
     const cls = ['slot'];
+    if (S.pop.has(p.id)) cls.push('pop');
     if (p.tapped) cls.push('tapped');
     if (p.sick && !g.has(p, 'haste') && pl === g.active) cls.push('sick');
     if (p.frozen) cls.push('frozen');
@@ -204,7 +274,7 @@ function renderCreatures(pl) {
     const blk = c && c.blockerOf[p.id] !== undefined;
     if (atk) cls.push('attacking');
     if (blk) cls.push('blocking');
-    if (d) {
+    if (d && d.player === 0) {
       if (d.type === 'attackers' && d.options.includes(p.id)) { cls.push('can'); if (S.sel.attackers.has(p.id)) cls.push('attacking', 'chosen'); }
       if (d.type === 'blockers') {
         if (d.options[p.id]) cls.push('can');
@@ -212,16 +282,16 @@ function renderCreatures(pl) {
         if (S.sel.blocks[p.id] !== undefined) cls.push('blocking');
         if (S.sel.picked !== null && d.options[S.sel.picked]?.includes(p.id)) cls.push('target');
       }
-      if (d.type === 'targets' && d.options.some((o) => o.t === 'perm' && o.id === p.id)) {
-        cls.push(S.sel.targets.some((r) => r.id === p.id) ? 'chosen' : 'target');
-      }
+      if (d.type === 'targets' && d.options.some((o) => o.t === 'perm' && o.id === p.id)) cls.push(S.sel.targets.some((r) => r.id === p.id) ? 'chosen' : 'target');
       if (d.type === 'priority' && d.actions.some((a) => a.kind === 'activate' && a.id === p.id)) cls.push('can');
     }
-    const dmg = p.damage ? ` data-dmg="-${p.damage}"` : '';
     if (p.damage) cls.push('dmg');
-    const badge = atk || (d?.type === 'attackers' && S.sel.attackers.has(p.id)) ? `<span class="badge-atk"><i class="mask-icon" style="${iconStyle('power')}"></i></span>`
-      : blk || (d?.type === 'blockers' && S.sel.blocks[p.id] !== undefined) ? `<span class="badge-atk blk"><i class="mask-icon" style="${iconStyle('toughness')}"></i></span>` : '';
-    return `<div class="${cls.join(' ')}" data-perm="${p.id}" data-code="${p.code}"${dmg}>${badge}${cardMini(p.code, permState(p))}</div>`;
+    const choosingAtk = d?.type === 'attackers' && S.sel.attackers.has(p.id);
+    const choosingBlk = d?.type === 'blockers' && S.sel.blocks[p.id] !== undefined;
+    const badge = atk || choosingAtk ? `<span class="badge-atk"><i class="mask-icon" style="${iconStyle('first-strike')}"></i></span>`
+      : blk || choosingBlk ? `<span class="badge-atk blk"><i class="mask-icon" style="${iconStyle('toughness')}"></i></span>` : '';
+    const frost = p.frozen ? `<span class="frost"><i class="mask-icon" style="${iconStyle('freeze')}"></i></span>` : '';
+    return `<div class="${cls.join(' ')}" data-perm="${p.id}" data-code="${p.code}"${p.damage ? ` data-dmg="-${p.damage}"` : ''}>${badge}${frost}${cardMini(p.code, { p: g.power(p), t: g.toughness(p) - p.damage })}</div>`;
   }).join('');
 }
 function landMini(code) {
@@ -234,27 +304,40 @@ function renderLands(pl) {
   const groups = {};
   for (const l of lands) { const k = l.code + (l.tapped ? '-t' : ''); (groups[k] = groups[k] || []).push(l); }
   const keys = Object.keys(groups).sort();
-  const open = lands.filter((l) => !l.tapped).length;
-  $(`#lands${pl}`).innerHTML = keys.map((k) => {
+  const piles = keys.map((k) => {
     const n = groups[k].length;
     const code = groups[k][0].code;
     const layers = Array.from({ length: Math.min(n, 3) }, (_, i) => `<div class="stackcard" style="transform:translate(${i * 4}px, ${-i * 3}px)">${landMini(code)}</div>`).join('');
-    return `<div class="pile${k.endsWith('-t') ? ' tapped-pile' : ''}" data-code="${code}" title="${n} ${CARDS[code].name}${n > 1 ? 's' : ''}${k.endsWith('-t') ? ' (used)' : ''}"><div style="visibility:hidden">${landMini(code)}</div>${layers}<span class="count">${n}</span></div>`;
-  }).join('') + (lands.length ? `<span class="mana-note">${open} of ${lands.length} mana open</span>` : '');
+    return `<div class="pile${k.endsWith('-t') ? ' tapped-pile' : ''}${S.popLand === pl && !k.endsWith('-t') ? ' pop' : ''}" data-code="${code}"><div style="visibility:hidden">${landMini(code)}</div>${layers}<span class="count">${n}</span></div>`;
+  }).join('');
+  // one glowing orb per land: bright = mana you can still use this turn
+  const orbs = lands.map((l) => `<i class="pip-${CARDS[l.code].color}${l.tapped ? ' off' : ''}"></i>`).join('');
+  $(`#lands${pl}`).innerHTML = piles + (lands.length ? `<span class="orbs" title="${lands.filter((l) => !l.tapped).length} mana left">${orbs}</span>` : '');
+  if (S.popLand === pl) S.popLand = null;
+}
+function phaseIndex(step) {
+  if (step === 'upkeep' || step === 'draw' || step === 'untap') return 0;
+  if (step === 'main1') return 1;
+  if (COMBAT_STEPS.has(step)) return 2;
+  if (step === 'main2') return 3;
+  return 4;
 }
 function renderPhases() {
   const g = S.game;
-  const cur = COMBAT_STEPS.has(g.step) ? 'combat' : g.step === 'cleanup' ? 'end' : g.step;
+  const cur = phaseIndex(g.step);
   const el = $('#phases');
-  el.style.setProperty('--turn', g.active === 0 ? 'var(--you)' : 'var(--cpu)');
-  el.innerHTML = PHASES.map(([k, label]) => `<span class="phase${k === cur ? ' on' : ''}">${k === cur && COMBAT_STEPS.has(g.step) ? STEPS.find((s) => s[0] === g.step)[1] : label}</span>`).join('');
+  el.style.setProperty('--turn', g.active === 0 ? YOU : CPU);
+  const combatIcon = g.step === 'blockers' ? 'toughness' : g.step === 'damage' || g.step === 'first_damage' ? 'zap' : 'first-strike';
+  el.innerHTML = PATH.map(([, icon, label], i) => {
+    const ic = i === 2 && cur === 2 ? combatIcon : icon;
+    return `${i ? '<span class="plink"></span>' : ''}<span class="pnode${i === cur ? ' on' : i < cur ? ' done' : ''}" title="${label}"><i class="mask-icon" style="${iconStyle(ic)}"></i></span>`;
+  }).join('');
 }
 function renderStack() {
   const g = S.game;
   $('#stack').innerHTML = g.stack.map((o, i) => {
     const top = i === g.stack.length - 1;
-    const label = o.kind === 'spell' ? '' : o.kind === 'trigger' ? 'ability' : 'Fire Breath';
-    return `<div class="stack-item${top ? ' top' : ''}" data-sid="${o.sid}" data-code="${o.code}">${cardFace(o.code)}<div class="who-cast">${o.controller === 0 ? 'Yours' : 'CPU'}${label ? ' · ' + label : ''}</div></div>`;
+    return `<div class="stack-item${top ? ' top' : ''}" data-sid="${o.sid}" data-code="${o.code}">${cardFace(o.code)}<div class="who-cast">${o.controller === 0 ? 'Yours' : 'CPU'}</div></div>`;
   }).join('');
 }
 function renderHand() {
@@ -262,132 +345,129 @@ function renderHand() {
   const d = S.pending;
   const hand = g.players[0].hand;
   const el = $('#hand');
-  const legal = new Set(d?.type === 'priority' ? d.actions.filter((a) => a.kind !== 'activate').map((a) => a.id) : []);
+  const legal = new Set(d?.type === 'priority' && d.player === 0 ? d.actions.filter((a) => a.kind !== 'activate').map((a) => a.id) : []);
+  const myMain = g.active === 0 && (g.step === 'main1' || g.step === 'main2') && d?.type === 'priority';
   const n = hand.length;
   const overlap = n <= 5 ? -0.08 : n <= 7 ? -0.25 : -0.42;
   el.innerHTML = hand.map((c, i) => {
     const rot = (i - (n - 1) / 2) * (n > 1 ? Math.min(4, 24 / n) : 0);
     const lift = Math.abs(i - (n - 1) / 2) ** 2 * 1.2;
-    return `<div class="hand-card${legal.has(c.id) ? ' can' : ''}" data-card="${c.id}" data-code="${c.code}" style="--overlap:${overlap};transform:rotate(${rot}deg) translateY(${lift}px)">${cardFace(c.code)}</div>`;
+    const cls = legal.has(c.id) ? ' can' : myMain ? ' cant' : '';
+    return `<div class="hand-card${cls}" data-card="${c.id}" data-code="${c.code}" style="--overlap:${overlap};--rot:${rot}deg;--lift:${lift}px;animation-delay:${i * 0.15}s">${cardFace(c.code)}</div>`;
   }).join('');
 }
 function renderAvatars() {
   const d = S.pending;
   for (const pl of [0, 1]) {
     const av = $(`#av${pl}`);
-    av.classList.remove('target', 'chosen', 'can');
-    if (d?.type === 'targets' && d.options.some((o) => o.t === 'player' && o.p === pl)) av.classList.add('target');
+    av.classList.remove('target', 'chosen');
+    if (d?.type === 'targets' && d.player === 0 && d.options.some((o) => o.t === 'player' && o.p === pl)) av.classList.add('target');
   }
 }
 
-function promptText(d) {
+// Short words + a symbol, for a grown-up to read out.
+function promptInfo(d) {
   const g = S.game;
-  if (g.over) return g.winner === 0 ? 'You win!' : g.winner === 1 ? 'The CPU wins.' : 'Draw.';
-  if (!d) return g.active === 1 ? "CPU's turn…" : '…';
-  if (d.player === 1) return 'CPU is thinking…';
+  if (g.over) return ['sorcery', g.winner === 0 ? 'You win!' : g.winner === 1 ? 'The CPU wins.' : 'Draw.'];
+  if (!d || d.player === 1) return [null, g.active === 1 ? 'CPU is playing…' : '…'];
   const top = g.stack[g.stack.length - 1];
   switch (d.type) {
-    case 'attackers': return 'Choose attackers. Tap creatures to send them in.';
-    case 'blockers': {
-      const incoming = g.combat.attackers.map((id) => g.perm(id)).filter((a) => a && !Object.values(S.sel.blocks).includes(a.id)).reduce((s, a) => s + g.power(a), 0);
-      return S.sel.picked !== null ? 'Now tap the attacker it should block.' : `CPU attacks! Tap your creature, then the attacker it blocks. Unblocked: ${incoming} damage.`;
-    }
+    case 'attackers': return ['first-strike', 'Push creatures up to attack!'];
+    case 'blockers': return ['toughness', S.sel.picked !== null ? 'Now tap the attacker to block.' : 'Drag your creature onto an attacker to block.'];
     case 'targets': {
-      const name = CARDS[d.source.code].name;
-      const what = { creature: 'a creature', any: 'a creature or player', player: 'a player', opponent: 'an opponent', ownCreature: 'your creature that bites', oppCreature: 'the creature to bite', upToTwoCreatures: 'up to two creatures' }[d.spec];
-      return `${name}: choose ${what}.`;
+      const what = { ownCreature: 'your biter', oppCreature: 'who to bite', upToTwoCreatures: 'up to two creatures' }[d.spec] || 'a glowing target';
+      return ['zap', `${CARDS[d.source.code].name}: tap ${what}.`];
     }
     case 'priority': {
-      if (top) return top.controller === 1 ? `CPU: ${CARDS[top.code].name}${stackTargetText(top)}. Answer it?` : 'Waiting…';
-      if (g.active === 0) {
-        if (g.step === 'main1') return g.landPlayed ? 'Cast spells, or go to combat.' : 'Your turn. Play a land and cast spells.';
-        if (g.step === 'main2') return 'Cast more spells, or end your turn.';
-        if (g.step === 'blockers') return 'Blocks are set. Use a trick before damage?';
-        if (g.step === 'begin_combat') return 'Freeze their blockers before you attack?';
-      } else {
-        if (g.step === 'attackers') return 'CPU is attacking. Cast a spell before blocks?';
-        if (g.step === 'blockers') return 'Blocks are set. Use a trick before damage?';
-        if (g.step === 'end') return "End of the CPU's turn. Cast an instant?";
-        if (g.step === 'begin_combat') return 'Freeze their attackers before combat?';
+      if (top) return ['instant', `CPU cast ${CARDS[top.code].name}${stackTargetText(top)}. Use a spell?`];
+      if (g.active === 0 && (g.step === 'main1' || g.step === 'main2')) {
+        const canPlay = d.actions.some((a) => a.kind !== 'activate');
+        if (canPlay) return ['sorcery', 'Drag a glowing card up to play it!'];
+        return g.step === 'main1' && g.creatures(0).some((p) => g.canAttackNow(p)) ? ['first-strike', 'Ready to attack!'] : ['moon', 'All done? Tap the moon to end your turn.'];
       }
-      return 'Your move.';
+      if (g.step === 'blockers') return ['zap', 'Use a trick before the fight?'];
+      if (g.active === 1 && g.step === 'attackers') return ['first-strike', 'CPU is attacking! Use a spell?'];
+      if (g.step === 'end') return ['moon', "CPU's turn is ending. Use a spell?"];
+      if (g.step === 'begin_combat') return ['freeze', 'Freeze before the fight?'];
+      return ['instant', 'Use a spell?'];
     }
   }
-  return '';
+  return [null, ''];
 }
 function stackTargetText(o) {
   const refs = o.targets.flat();
   if (!refs.length) return '';
-  return ' → ' + refs.map((r) => r.t === 'player' ? (r.p === 0 ? 'you' : 'CPU') : r.t === 'perm' ? (S.game.perm(r.id) ? (S.game.perm(r.id).controller === 0 ? 'your ' : '') + S.game.name(S.game.perm(r.id)) : 'gone') : 'a card').join(', ');
+  const g = S.game;
+  return ' → ' + refs.map((r) => r.t === 'player' ? (r.p === 0 ? 'you' : 'CPU') : r.t === 'perm' ? (g.perm(r.id) ? (g.perm(r.id).controller === 0 ? 'your ' : '') + g.name(g.perm(r.id)) : 'gone') : 'a card').join(', ');
 }
 
 function renderActions() {
   const g = S.game;
   const d = S.pending;
-  const el = $('#actions');
+  const [icon, text] = promptInfo(d ?? null);
   const pr = $('#prompt');
-  pr.textContent = promptText(d ?? null);
+  pr.innerHTML = (icon ? `<i class="mask-icon" style="${iconStyle(icon)}"></i>` : '<span class="dots"><i></i><i></i><i></i></span>') + `<span>${text}</span>`;
   pr.className = 'prompt ' + (g.active === 0 ? 'turn-you' : 'turn-cpu');
   const btns = [];
   if (d && d.player === 0) {
     if (d.type === 'priority') {
-      if (g.stack.length) btns.push(['Resolve', 'pass', 'big-btn']);
+      if (g.stack.length) btns.push(['OK', 'pass', 'big-btn', 'check']);
       else if (g.active === 0 && g.step === 'main1') {
         const canAttack = g.creatures(0).some((p) => g.canAttackNow(p));
-        if (canAttack) { btns.push(['End turn', 'endturn', 'small-btn']); btns.push(['Attack', 'pass', 'big-btn red']); }
-        else btns.push(['End turn', 'endturn', 'big-btn']);
-      } else if (g.active === 0 && g.step === 'main2') btns.push(['End turn', 'pass', 'big-btn']);
-      else if (g.active === 1 && g.step === 'attackers') btns.push(['To blocks', 'pass', 'big-btn blue']);
-      else if (g.step === 'blockers') btns.push(['Fight!', 'pass', 'big-btn red']);
-      else btns.push(['Pass', 'pass', 'big-btn']);
+        if (canAttack) { btns.push(['End turn', 'endturn', 'small-btn', 'moon']); btns.push(['Attack', 'pass', 'big-btn red', 'first-strike']); }
+        else btns.push(['End turn', 'endturn', 'big-btn night', 'moon']);
+      } else if (g.active === 0 && g.step === 'main2') btns.push(['End turn', 'pass', 'big-btn night', 'moon']);
+      else if (g.step === 'blockers') btns.push(['Fight!', 'pass', 'big-btn red', 'zap']);
+      else btns.push(['OK', 'pass', 'big-btn', 'check']);
     } else if (d.type === 'attackers') {
       const n = S.sel.attackers.size;
-      if (d.options.length > 1) btns.push([n === d.options.length ? 'Clear' : 'All attack', 'allatk', 'small-btn']);
-      btns.push([n ? `Attack with ${n}` : 'No attack', 'atk', n ? 'big-btn red' : 'big-btn']);
+      if (d.options.length > 1) btns.push([n === d.options.length ? 'Clear' : 'Everyone', 'allatk', 'small-btn', n === d.options.length ? 'cross' : 'first-strike']);
+      btns.push([n ? `Attack! (${n})` : 'No attack', 'atk', n ? 'big-btn red' : 'big-btn', n ? 'first-strike' : 'check']);
     } else if (d.type === 'blockers') {
       const n = Object.keys(S.sel.blocks).length;
-      btns.push([n ? `Block with ${n}` : 'No blocks', 'blk', 'big-btn blue']);
+      btns.push([n ? `Block! (${n})` : 'No block', 'blk', 'big-btn blue', n ? 'toughness' : 'check']);
     } else if (d.type === 'targets') {
-      if (d.max > 1) btns.push([`Done (${S.sel.targets.length})`, 'tdone', 'big-btn']);
-      if (d.cancellable) btns.push(['Cancel', 'tcancel', 'small-btn']);
+      if (d.max > 1) btns.push([`Done (${S.sel.targets.length})`, 'tdone', 'big-btn', 'check']);
+      if (d.cancellable) btns.push(['Cancel', 'tcancel', 'small-btn', 'cross']);
     }
   }
-  el.innerHTML = btns.map(([label, act, cls]) => `<button class="${cls}" data-act="${act}">${label}</button>`).join('');
+  $('#actions').innerHTML = btns.map(([label, act, cls, ic]) => `<button class="${cls}" data-act="${act}"><i class="bi" style="${iconStyle(ic)}"></i><span>${label}</span></button>`).join('');
 }
 
 // =============== Arrows ===============
 function centerOf(el, box) { const r = el.getBoundingClientRect(); return [r.left - box.left + r.width / 2, r.top - box.top + r.height / 2]; }
-function drawArrows() {
+function arrowPath(x1, y1, x2, y2, color, dash) {
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - Math.abs(x2 - x1) * 0.15 - 20;
+  return `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${color}" stroke-width="6" stroke-linecap="round" ${dash ? 'stroke-dasharray="2 11"' : ''} opacity=".92" marker-end="url(#head-${color.slice(1)})"/>`;
+}
+function drawArrows(extra = '') {
   const svg = $('#arrows');
   const g = S.game;
   if (!g) return;
   const box = $('#table').getBoundingClientRect();
   const lines = [];
-  const add = (a, b, color, dash) => {
-    if (!a || !b) return;
-    const [x1, y1] = centerOf(a, box), [x2, y2] = centerOf(b, box);
-    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - Math.abs(x2 - x1) * 0.15 - 20;
-    lines.push(`<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" ${dash ? 'stroke-dasharray="2 10"' : ''} opacity=".9" marker-end="url(#head-${color.slice(1)})"/>`);
-  };
+  const add = (a, b, color, dash) => { if (a && b) { const [x1, y1] = centerOf(a, box), [x2, y2] = centerOf(b, box); lines.push(arrowPath(x1, y1, x2, y2, color, dash)); } };
   const slot = (id) => document.querySelector(`[data-perm="${id}"]`);
-  if (g.combat) for (const [b, a] of Object.entries(g.combat.blockerOf)) add(slot(b), slot(a), '#4fb4ff');
-  if (S.pending?.type === 'blockers') for (const [b, a] of Object.entries(S.sel.blocks)) add(slot(b), slot(a), '#4fb4ff', true);
+  if (g.combat) for (const [b, a] of Object.entries(g.combat.blockerOf)) add(slot(b), slot(a), YOU);
+  if (S.pending?.type === 'blockers') for (const [b, a] of Object.entries(S.sel.blocks)) add(slot(b), slot(a), YOU, true);
   const top = g.stack[g.stack.length - 1];
   if (top) {
     const from = document.querySelector(`[data-sid="${top.sid}"]`);
     for (const r of top.targets.flat()) add(from, r.t === 'player' ? $(`#av${r.p}`) : r.t === 'perm' ? slot(r.id) : null, '#ffcf4a');
   }
-  const heads = ['#4fb4ff', '#ffcf4a'].map((c) => `<marker id="head-${c.slice(1)}" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`).join('');
-  svg.innerHTML = `<defs>${heads}</defs>${lines.join('')}`;
+  const heads = [YOU, '#ffcf4a'].map((c) => `<marker id="head-${c.slice(1)}" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`).join('');
+  svg.innerHTML = `<defs>${heads}</defs>${lines.join('')}${typeof extra === 'string' ? extra : ''}`;
 }
 
-// =============== Input ===============
+// =============== Taps ===============
 $('#table').addEventListener('click', (e) => {
+  if (Date.now() - S.dragEndedAt < 350) return; // that was the end of a drag
   const g = S.game;
   const d = S.pending;
   const btn = e.target.closest('[data-act]');
-  if (btn) return onAction(btn.dataset.act);
+  if (btn) { sfx.play('tap'); return onAction(btn.dataset.act); }
   if (e.target.closest('#logBtn')) { S.logOpen = !S.logOpen; $('#log').hidden = !S.logOpen; if (S.logOpen) renderLog(); return; }
+  if (e.target.closest('#soundBtn')) { sfx.setMuted(!sfx.isMuted()); renderTools(); sfx.play('tap'); return; }
   if (e.target.closest('#menuBtn')) return leaveGame();
   const gy = e.target.closest('#gy0, #gy1');
   if (gy) return showGraveyard(+gy.id.slice(2));
@@ -399,15 +479,15 @@ $('#table').addEventListener('click', (e) => {
     if (slotEl) {
       const id = +slotEl.dataset.perm;
       const p = g.perm(id);
-      if (d.type === 'attackers' && d.options.includes(id)) { S.sel.attackers.has(id) ? S.sel.attackers.delete(id) : S.sel.attackers.add(id); return render(); }
+      if (d.type === 'attackers' && d.options.includes(id)) { toggleAttack(id); return; }
       if (d.type === 'blockers') {
         if (d.options[id]) {
-          if (S.sel.blocks[id] !== undefined) { delete S.sel.blocks[id]; S.sel.picked = null; return render(); }
+          if (S.sel.blocks[id] !== undefined) { delete S.sel.blocks[id]; S.sel.picked = null; sfx.play('tap'); return render(); }
           const opts = d.options[id].filter((a) => g.perm(a));
-          if (opts.length === 1) { S.sel.blocks[id] = opts[0]; S.sel.picked = null; } else S.sel.picked = S.sel.picked === id ? null : id;
+          if (opts.length === 1) { S.sel.blocks[id] = opts[0]; S.sel.picked = null; sfx.play('block'); } else { S.sel.picked = S.sel.picked === id ? null : id; sfx.play('pickup'); }
           return render();
         }
-        if (S.sel.picked !== null && d.options[S.sel.picked]?.includes(id)) { S.sel.blocks[S.sel.picked] = id; S.sel.picked = null; return render(); }
+        if (S.sel.picked !== null && d.options[S.sel.picked]?.includes(id)) { S.sel.blocks[S.sel.picked] = id; S.sel.picked = null; sfx.play('block'); return render(); }
       }
       if (d.type === 'targets' && d.options.some((o) => o.t === 'perm' && o.id === id)) return pickTarget({ t: 'perm', id });
       if (d.type === 'priority') {
@@ -424,40 +504,215 @@ $('#table').addEventListener('click', (e) => {
     if (handEl && d.type === 'priority') {
       const id = +handEl.dataset.card;
       const act = d.actions.find((a) => a.kind !== 'activate' && a.id === id);
-      if (act && HOVER) return answer({ kind: act.kind, id });
-      if (act) return zoomModal(handEl.dataset.code, '', act.kind === 'land' ? 'Play land' : 'Cast', () => answer({ kind: act.kind, id }));
+      if (act && HOVER) { sfx.play('tap'); return answer({ kind: act.kind, id }); }
+      if (act) return zoomModal(handEl.dataset.code, '', act.kind === 'land' ? 'Play land' : 'Play', () => answer({ kind: act.kind, id }));
+      if (HOVER) return nope(handEl);
     }
   }
   if (!HOVER) {
     const any = e.target.closest('[data-code]');
-    if (any) {
-      const p = slotEl ? g.perm(+slotEl.dataset.perm) : null;
-      zoomModal(any.dataset.code, p ? permNote(p) : '');
-    }
+    if (any) { const p = slotEl ? g.perm(+slotEl.dataset.perm) : null; zoomModal(any.dataset.code, p ? permNote(p) : ''); }
   }
 });
 
+function nope(el) { sfx.play('bonk'); el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+function toggleAttack(id, on = null) {
+  const sel = S.sel.attackers;
+  const want = on ?? !sel.has(id);
+  if (want) { sel.add(id); sfx.play('attack'); } else { sel.delete(id); sfx.play('tap'); }
+  render();
+}
 function pickTarget(ref) {
   const d = S.pending;
+  sfx.play('tap');
   if (d.max === 1) return answer([ref]);
   const i = S.sel.targets.findIndex((r) => S.game.sameRef(r, ref));
   if (i >= 0) S.sel.targets.splice(i, 1); else if (S.sel.targets.length < d.max) S.sel.targets.push(ref);
   if (S.sel.targets.length === d.max) return answer(S.sel.targets.slice());
   render();
 }
-
 function onAction(act) {
   const d = S.pending;
   if (!d) return;
   switch (act) {
     case 'pass': return answer({ kind: 'pass' });
     case 'endturn': S.passUntilTurn = S.game.turn; return answer({ kind: 'pass' });
-    case 'allatk': if (S.sel.attackers.size === d.options.length) S.sel.attackers.clear(); else d.options.forEach((id) => S.sel.attackers.add(id)); return render();
+    case 'allatk': if (S.sel.attackers.size === d.options.length) S.sel.attackers.clear(); else { d.options.forEach((id) => S.sel.attackers.add(id)); sfx.play('attack'); } return render();
     case 'atk': return answer([...S.sel.attackers]);
     case 'blk': return answer({ ...S.sel.blocks });
     case 'tdone': return answer(S.sel.targets.slice());
     case 'tcancel': return answer(null);
   }
+}
+
+// =============== Drags: cards up to play, creatures up to attack, blockers onto attackers ===============
+let drag = null;
+$('#table').addEventListener('pointerdown', (e) => {
+  clearHint();
+  const d = S.pending;
+  if (!d || d.player !== 0 || e.button > 0) return;
+  const hand = e.target.closest('.hand-card');
+  const slot = e.target.closest('.slot');
+  const base = { x0: e.clientX, y0: e.clientY, moved: false, pid: e.pointerId };
+  if (hand && d.type === 'priority') {
+    const id = +hand.dataset.card;
+    const act = d.actions.find((a) => a.kind !== 'activate' && a.id === id);
+    if (act) drag = { ...base, kind: 'hand', el: hand, id, act };
+  } else if (slot && d.type === 'attackers' && d.options.includes(+slot.dataset.perm)) {
+    drag = { ...base, kind: 'attack', el: slot, id: +slot.dataset.perm };
+  } else if (slot && d.type === 'blockers' && d.options[+slot.dataset.perm]) {
+    drag = { ...base, kind: 'block', el: slot, id: +slot.dataset.perm };
+  }
+});
+addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+  if (!drag.moved && Math.hypot(dx, dy) < 12) return;
+  if (!drag.moved) startDrag(drag);
+  moveDrag(drag, e, dx, dy);
+});
+addEventListener('pointerup', (e) => { if (drag && e.pointerId === drag.pid) endDrag(e); });
+addEventListener('pointercancel', () => { if (drag) { cleanupDrag(drag); drag = null; } });
+
+// Where a dragged card may land. Harmful spells only light up the other
+// side and helpful ones only yours, so a toddler can't zap themselves by
+// accident. (Tapping still offers every legal target.)
+const HELPFUL = new Set(['grow3']);
+function dropTargetsFor(code) {
+  const d = CARDS[code];
+  if (!d.targets) return [];
+  const g = S.game;
+  const all = g.targetOptions(0, d.targets[d.targets.length - 1]).concat(d.targets.length > 1 ? g.targetOptions(0, d.targets[0]) : []);
+  const mine = (r) => (r.t === 'player' ? r.p === 0 : g.perm(r.id)?.controller === 0);
+  if (d.effect === 'bite') return all; // your biter and their creature
+  return all.filter((r) => (HELPFUL.has(d.effect) ? mine(r) : !mine(r)));
+}
+function refEl(r) { return r.t === 'player' ? $(`#av${r.p}`) : r.t === 'perm' ? document.querySelector(`[data-perm="${r.id}"]`) : null; }
+function startDrag(dr) {
+  dr.moved = true;
+  sfx.play('pickup');
+  if (dr.kind === 'hand') {
+    const ghost = document.createElement('div');
+    ghost.className = 'drag-ghost';
+    ghost.innerHTML = cardFace(dr.el.dataset.code);
+    document.body.appendChild(ghost);
+    dr.ghost = ghost;
+    dr.el.classList.add('dragging');
+    $('#table').classList.add('dropping');
+    dr.targets = dropTargetsFor(dr.el.dataset.code).map(refEl).filter(Boolean);
+    dr.targets.forEach((t) => t.classList.add('drop-target'));
+  } else {
+    dr.el.classList.add('held');
+  }
+}
+function moveDrag(dr, e, dx, dy) {
+  if (dr.kind === 'hand') {
+    dr.ghost.style.left = `${e.clientX}px`;
+    dr.ghost.style.top = `${e.clientY}px`;
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    dr.targets.forEach((t) => t.classList.toggle('drop-hover', t.contains(under)));
+  } else if (dr.kind === 'attack') {
+    dr.el.style.transform = `translateY(${Math.max(-60, Math.min(40, dy))}px)`;
+  } else if (dr.kind === 'block') {
+    const box = $('#table').getBoundingClientRect();
+    const [x1, y1] = centerOf(dr.el, box);
+    drawArrows(arrowPath(x1, y1, e.clientX - box.left, e.clientY - box.top, YOU, true));
+  }
+}
+function cleanupDrag(dr) {
+  if (dr.ghost) dr.ghost.remove();
+  dr.el.classList.remove('dragging', 'held');
+  dr.el.style.transform = '';
+  $('#table').classList.remove('dropping');
+  (dr.targets || []).forEach((t) => t.classList.remove('drop-target', 'drop-hover'));
+}
+function endDrag(e) {
+  const dr = drag;
+  drag = null;
+  if (!dr.moved) return; // a tap: the click handler takes it
+  S.dragEndedAt = Date.now();
+  cleanupDrag(dr);
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const d = S.pending;
+  if (!d) return;
+  if (dr.kind === 'hand') {
+    const handTop = $('#hand').getBoundingClientRect().top;
+    if (e.clientY > handTop + 10) { render(); return; } // dropped back in the hand
+    const def = CARDS[dr.el.dataset.code];
+    const slot = under?.closest('.slot');
+    const av = under?.closest('.avatar');
+    const ref = slot ? { t: 'perm', id: +slot.dataset.perm } : av ? { t: 'player', p: +av.dataset.player } : null;
+    S.queued = ref && def.targets && dropTargetsFor(dr.el.dataset.code).some((r) => S.game.sameRef(r, ref)) ? [ref] : [];
+    answer({ kind: dr.act.kind, id: dr.id });
+  } else if (dr.kind === 'attack') {
+    const dy = e.clientY - dr.y0;
+    if (dy < -18) toggleAttack(dr.id, true); else if (dy > 18) toggleAttack(dr.id, false); else render();
+  } else if (dr.kind === 'block') {
+    const slot = under?.closest('.slot');
+    const aid = slot ? +slot.dataset.perm : null;
+    if (aid !== null && d.options[dr.id]?.includes(aid)) { S.sel.blocks[dr.id] = aid; S.sel.picked = null; sfx.play('block'); }
+    else nope(dr.el);
+    render();
+  }
+}
+
+// =============== The pointing hand ===============
+function clearHint() {
+  clearTimeout(S.hintTimer);
+  document.querySelectorAll('.hint-hand, .hint-card').forEach((x) => x.remove());
+}
+function scheduleHint() {
+  clearHint();
+  if (!S.pending || S.pending.player !== 0) return;
+  S.hintTimer = setTimeout(showHint, 3000);
+}
+function showHint() {
+  const d = S.pending;
+  const g = S.game;
+  if (!d || !$('#overlay').hidden || drag) return;
+  const handOf = (id) => document.querySelector(`[data-card="${id}"]`);
+  const slotOf = (id) => document.querySelector(`[data-perm="${id}"]`);
+  let from = null, to = null, tap = false, carry = null;
+  if (d.type === 'priority') {
+    const myMain = g.active === 0 && (g.step === 'main1' || g.step === 'main2') && !g.stack.length;
+    const land = d.actions.find((a) => a.kind === 'land');
+    const cast = d.actions.find((a) => a.kind === 'cast' && (myMain || CARDS[a.code].type === 'instant'));
+    if (myMain && land) { from = handOf(land.id); to = $('#lands0'); carry = land.code; }
+    else if (myMain && cast) {
+      from = handOf(cast.id); carry = cast.code;
+      const t = dropTargetsFor(cast.code);
+      to = (t.length && refEl(t[0])) || $('#creatures0');
+    } else { from = $('#actions .big-btn'); tap = true; }
+  } else if (d.type === 'attackers') {
+    const id = d.options.find((x) => !S.sel.attackers.has(x));
+    if (id !== undefined) { from = slotOf(id); to = 'up'; } else { from = $('#actions .big-btn'); tap = true; }
+  } else if (d.type === 'blockers') {
+    const free = Object.entries(d.options).find(([b]) => S.sel.blocks[b] === undefined);
+    if (free && !Object.keys(S.sel.blocks).length) { from = slotOf(free[0]); to = slotOf(free[1][0]); } else { from = $('#actions .big-btn'); tap = true; }
+  } else if (d.type === 'targets') {
+    const o = d.options.find((r) => !(r.t === 'player' && r.p === 0)) || d.options[0];
+    from = o && refEl(o); tap = true;
+  }
+  if (!from) return;
+  const box = $('#table').getBoundingClientRect();
+  const [x0, y0] = centerOf(from, box);
+  const [x1, y1] = to === 'up' ? [x0, y0 - 80] : to ? centerOf(to, box) : [x0, y0];
+  const hand = document.createElement('div');
+  hand.className = 'hint-hand';
+  hand.innerHTML = HAND_SVG;
+  const T = (x, y, s = 1) => `translate(${x}px, ${y}px) scale(${s})`;
+  const frames = tap
+    ? [{ transform: T(x0, y0 + 40), opacity: 0 }, { transform: T(x0, y0), opacity: 1, offset: 0.25 }, { transform: T(x0, y0, 0.82), offset: 0.38 }, { transform: T(x0, y0), offset: 0.5 }, { transform: T(x0, y0, 0.82), offset: 0.62 }, { transform: T(x0, y0), opacity: 1, offset: 0.8 }, { transform: T(x0, y0 + 20), opacity: 0 }]
+    : [{ transform: T(x0, y0), opacity: 0 }, { transform: T(x0, y0, 0.85), opacity: 1, offset: 0.18 }, { transform: T(x1, y1, 0.85), opacity: 1, offset: 0.72 }, { transform: T(x1, y1), opacity: 0 }];
+  if (carry && !tap) {
+    const card = document.createElement('div');
+    card.className = 'hint-card';
+    card.innerHTML = cardFace(carry);
+    $('#table').appendChild(card);
+    card.animate(frames.map((f) => ({ ...f, opacity: f.opacity === undefined ? undefined : f.opacity * 0.55 })), { duration: 1900, iterations: Infinity, easing: 'ease-in-out' });
+  }
+  $('#table').appendChild(hand);
+  hand.animate(frames, { duration: tap ? 1500 : 1900, iterations: Infinity, easing: 'ease-in-out' });
 }
 
 function permNote(p) {
@@ -466,17 +721,17 @@ function permNote(p) {
   if (p.pumpP || p.pumpT) bits.push(`${p.pumpP >= 0 ? '+' : ''}${p.pumpP}/${p.pumpT >= 0 ? '+' : ''}${p.pumpT} this turn`);
   if (p.damage) bits.push(`${p.damage} damage`);
   if (p.frozen) bits.push("frozen: won't wake up next turn");
-  if (p.sick && !g.has(p, 'haste')) bits.push('just arrived');
+  if (p.sick && !g.has(p, 'haste')) bits.push('just arrived, attacks next turn');
   if (p.token) bits.push('Helper token');
-  return bits.length ? `${g.name(p)} is ${g.power(p)}/${g.toughness(p)}` + (bits.length ? ' · ' + bits.join(' · ') : '') : '';
+  return bits.length ? `${g.name(p)} is ${g.power(p)}/${g.toughness(p)} · ${bits.join(' · ')}` : '';
 }
 
-// ---------- hover zoom (mouse) ----------
+// hover zoom (mouse)
 if (HOVER) {
   document.addEventListener('mouseover', (e) => {
     const el = e.target.closest('#table [data-code], .sheet [data-code]');
     const z = $('#zoom');
-    if (!el || el.closest('#zoom')) { z.innerHTML = ''; return; }
+    if (!el || el.closest('#zoom') || drag) { z.innerHTML = ''; return; }
     const g = S.game;
     const p = el.dataset.perm ? g?.perm(+el.dataset.perm) : null;
     const note = p ? permNote(p) : '';
@@ -488,18 +743,19 @@ if (HOVER) {
   });
 }
 
-// ---------- popovers and overlays ----------
+// =============== Popovers and sheets ===============
 function closePopover() { document.querySelectorAll('.popover').forEach((x) => x.remove()); }
 function abilityPopover(slotEl, act) {
   const box = $('#table').getBoundingClientRect();
   const r = slotEl.getBoundingClientRect();
   const pop = document.createElement('div');
   pop.className = 'popover';
-  pop.style.left = `${Math.min(r.left - box.left, box.width - 230)}px`;
-  pop.style.top = `${r.top - box.top - 64}px`;
-  pop.innerHTML = `<button class="small-btn" data-fire>Fire Breath: +1 power (pay 1 red)</button>`;
+  pop.style.left = `${Math.max(8, Math.min(r.left - box.left, box.width - 240))}px`;
+  pop.style.top = `${r.top - box.top - 70}px`;
+  pop.innerHTML = `<button class="small-btn" data-fire><i class="bi" style="${iconStyle('fire-breath')}"></i><span>Fire Breath: +1 power (1 red)</span></button>`;
   pop.querySelector('[data-fire]').addEventListener('click', (e) => { e.stopPropagation(); answer({ kind: 'activate', id: act.id }); });
   $('#table').appendChild(pop);
+  sfx.play('pickup');
 }
 
 function overlay(html, handlers = {}) {
@@ -507,11 +763,12 @@ function overlay(html, handlers = {}) {
     const o = $('#overlay');
     o.innerHTML = html;
     o.hidden = false;
+    clearHint();
     o.onclick = (e) => {
       const b = e.target.closest('[data-a]');
       if (b && handlers[b.dataset.a]) {
         const v = handlers[b.dataset.a](b);
-        if (v !== undefined) { o.hidden = true; o.innerHTML = ''; o.onclick = null; resolve(v); }
+        if (v !== undefined) { o.hidden = true; o.innerHTML = ''; o.onclick = null; sfx.play('tap'); resolve(v); }
         return;
       }
       if (handlers._click) handlers._click(e);
@@ -520,8 +777,9 @@ function overlay(html, handlers = {}) {
 }
 
 function zoomModal(code, note = '', actLabel = '', onAct = null) {
+  sfx.play('pickup');
   overlay(`<div class="sheet zoom-modal">${cardFace(code)}${note ? `<p>${note}</p>` : ''}
-    <div class="row-btns">${onAct ? `<button class="btn" data-a="act">${actLabel}</button>` : ''}<button class="btn ghost" data-a="close">${onAct ? 'Cancel' : 'Close'}</button></div></div>`,
+    <div class="row-btns">${onAct ? `<button class="btn" data-a="act"><i class="bi" style="${iconStyle('play')}"></i>${actLabel}</button>` : ''}<button class="btn ghost" data-a="close"><i class="bi" style="${iconStyle('cross')}"></i>${onAct ? 'Not now' : 'Close'}</button></div></div>`,
   { act: () => 'act', close: () => 'close', _click: (e) => { if (e.target.id === 'overlay') { $('#overlay').hidden = true; } } })
     .then((v) => { if (v === 'act' && onAct) onAct(); });
 }
@@ -530,10 +788,10 @@ function mulliganSheet(d) {
   const g = S.game;
   const hand = g.players[0].hand;
   const lands = hand.filter((c) => CARDS[c.code].type === 'land').length;
-  overlay(`<div class="sheet"><h2>${d.mulligans ? `New hand (mulligan ${d.mulligans})` : 'Your opening hand'}</h2>
+  overlay(`<div class="sheet"><h2>${d.mulligans ? `New hand (mulligan ${d.mulligans})` : 'Your cards!'}</h2>
     <p>${lands} land${lands === 1 ? '' : 's'}, ${hand.length - lands} spell${hand.length - lands === 1 ? '' : 's'}. ${g.firstPlayer === 0 ? 'You go first.' : 'The CPU goes first.'}${d.mulligans ? ` After you keep, put ${d.mulligans} card${d.mulligans > 1 ? 's' : ''} on the bottom.` : ''}</p>
     <div class="cards">${hand.map((c) => `<div data-code="${c.code}">${cardFace(c.code)}</div>`).join('')}</div>
-    <div class="row-btns"><button class="btn" data-a="keep">Keep</button><button class="btn ghost" data-a="mull">Mulligan (draw ${7} again)</button></div></div>`,
+    <div class="row-btns"><button class="btn" data-a="keep"><i class="bi" style="${iconStyle('check')}"></i>Keep</button><button class="btn ghost" data-a="mull"><i class="bi" style="${iconStyle('again')}"></i>New cards</button></div></div>`,
   { keep: () => 'keep', mull: () => 'mulligan' }).then(answer);
 }
 
@@ -541,12 +799,12 @@ function pickCardsSheet(d, kind) {
   const g = S.game;
   const hand = g.players[0].hand;
   const chosen = new Set();
-  const title = kind === 'bottom' ? `Put ${d.count} card${d.count > 1 ? 's' : ''} on the bottom of your deck` : `Too many cards: discard ${d.count}`;
-  const html = () => `<div class="sheet"><h2>${title}</h2><p>Tap cards to choose them.</p>
+  const title = kind === 'bottom' ? `Put ${d.count} card${d.count > 1 ? 's' : ''} back under your deck` : `Too many cards! Pick ${d.count} to throw away`;
+  const html = () => `<div class="sheet"><h2>${title}</h2><p>Tap the card${d.count > 1 ? 's' : ''}.</p>
     <div class="cards">${hand.map((c) => `<div class="pick${chosen.has(c.id) ? ' on' : ''}" data-a="pick" data-id="${c.id}" data-code="${c.code}">${cardFace(c.code)}</div>`).join('')}</div>
-    <div class="row-btns"><button class="btn" data-a="done" ${chosen.size === d.count ? '' : 'disabled'}>${kind === 'bottom' ? 'Put on bottom' : 'Discard'} (${chosen.size}/${d.count})</button></div></div>`;
+    <div class="row-btns"><button class="btn" data-a="done" ${chosen.size === d.count ? '' : 'disabled'}><i class="bi" style="${iconStyle('check')}"></i>Done (${chosen.size}/${d.count})</button></div></div>`;
   overlay(html(), {
-    pick: (b) => { const id = +b.dataset.id; if (chosen.has(id)) chosen.delete(id); else if (chosen.size < d.count) chosen.add(id); $('#overlay').innerHTML = html(); return undefined; },
+    pick: (b) => { const id = +b.dataset.id; if (chosen.has(id)) chosen.delete(id); else if (chosen.size < d.count) chosen.add(id); sfx.play('tap'); $('#overlay').innerHTML = html(); return undefined; },
     done: () => (chosen.size === d.count ? [...chosen] : undefined),
   }).then(answer);
 }
@@ -554,7 +812,7 @@ function pickCardsSheet(d, kind) {
 function graveTargetSheet(d) {
   const g = S.game;
   const cards = d.options.map((o) => g.players[0].graveyard.find((c) => c.id === o.id));
-  overlay(`<div class="sheet"><h2>${CARDS[d.source.code].name}: take a creature back</h2><p>Pick a creature card from your graveyard to put into your hand.</p>
+  overlay(`<div class="sheet"><h2>${CARDS[d.source.code].name}: dig one up!</h2><p>Tap a creature to put it back in your hand.</p>
     <div class="cards">${cards.map((c) => `<div class="pick" data-a="pick" data-id="${c.id}" data-code="${c.code}">${cardFace(c.code)}</div>`).join('')}</div></div>`,
   { pick: (b) => [{ t: 'card', id: +b.dataset.id }] }).then(answer);
 }
@@ -562,21 +820,20 @@ function graveTargetSheet(d) {
 function showGraveyard(pl) {
   const g = S.game;
   const cards = g.players[pl].graveyard;
-  const o = $('#overlay');
-  if (!o.hidden) return;
+  if (!$('#overlay').hidden) return;
   overlay(`<div class="sheet"><h2>${pl === 0 ? 'Your' : "CPU's"} graveyard</h2>
     ${cards.length ? `<div class="cards">${cards.map((c) => `<div data-code="${c.code}">${cardFace(c.code)}</div>`).join('')}</div>` : '<p>Empty so far.</p>'}
-    <div class="row-btns"><button class="btn ghost" data-a="close">Close</button></div></div>`, { close: () => 'close' });
+    <div class="row-btns"><button class="btn ghost" data-a="close"><i class="bi" style="${iconStyle('cross')}"></i>Close</button></div></div>`, { close: () => 'close' });
 }
 
 function leaveGame() {
   if (!$('#overlay').hidden) return;
   overlay(`<div class="sheet"><h2>Leave this game?</h2><p>It counts as a loss for ${COLORS[S.myColor].deck}.</p>
-    <div class="row-btns"><button class="btn" data-a="stay">Keep playing</button><button class="btn ghost" data-a="leave">Leave</button></div></div>`,
+    <div class="row-btns"><button class="btn" data-a="stay"><i class="bi" style="${iconStyle('play')}"></i>Keep playing</button><button class="btn ghost" data-a="leave"><i class="bi" style="${iconStyle('home')}"></i>Leave</button></div></div>`,
   { stay: () => 'stay', leave: () => 'leave' }).then((v) => {
     if (v !== 'leave') return;
     if (!S.game.over) recordResult(false);
-    S.runId++; S.game = null; S.pending = null;
+    S.runId++; S.game = null; S.pending = null; clearHint();
     $('#table').hidden = true; $('#menu').hidden = false; $('#log').hidden = true; S.logOpen = false;
     renderMenu();
   });
@@ -590,74 +847,124 @@ function recordResult(won) {
   saveRecord(rec);
 }
 
+function confetti() {
+  const colors = ['#ffcf4a', '#4fb4ff', '#ff7a5c', '#5fe39a', '#c58bff', '#fff'];
+  for (let i = 0; i < 90; i++) {
+    const c = document.createElement('i');
+    c.className = 'confetti';
+    c.style.cssText = `left:${Math.random() * 100}%;background:${colors[i % colors.length]};animation-delay:${Math.random() * 0.8}s;animation-duration:${2.2 + Math.random() * 1.6}s;--drift:${(Math.random() - 0.5) * 200}px;--spin:${Math.random() * 720}deg`;
+    $('#overlay').appendChild(c);
+  }
+}
+
 async function gameOver() {
   const g = S.game;
   const won = g.winner === 0;
   if (g.winner !== null) recordResult(won);
-  await sleep(600);
-  const v = await overlay(`<div class="sheet"><h2>${won ? 'You win!' : g.winner === 1 ? 'The CPU wins' : 'Draw'}</h2>
+  sfx.play(won ? 'win' : 'lose');
+  await sleep(500);
+  const p = overlay(`<div class="sheet end-sheet"><div class="pb-icon big ${won ? 'win' : 'lose'}" style="background-image:url(art/${DECK_INFO[g.players[g.winner ?? 0].color].hero}.jpg)"></div>
+    <h2>${won ? 'You win!' : g.winner === 1 ? 'The CPU wins' : 'Draw'}</h2>
     <p>${COLORS[g.players[0].color].deck} vs ${COLORS[g.players[1].color].deck} · ${g.turn} turns · life ${g.players[0].life} to ${g.players[1].life}</p>
-    <div class="row-btns"><button class="btn" data-a="again">Play again</button><button class="btn ghost" data-a="menu">Pick a different deck</button></div></div>`,
+    <div class="row-btns"><button class="btn" data-a="again"><i class="bi" style="${iconStyle('again')}"></i>Play again</button><button class="btn ghost" data-a="menu"><i class="bi" style="${iconStyle('home')}"></i>New deck</button></div></div>`,
   { again: () => 'again', menu: () => 'menu' });
+  if (won) confetti();
+  const v = await p;
   if (v === 'again') return startGame(S.myColor);
   $('#table').hidden = true; $('#menu').hidden = false; S.game = null;
   renderMenu();
 }
 
-// =============== Effects ===============
+// =============== Effects with sound ===============
+async function flyCard(fromEl, toEl, html, ms = 450) {
+  if (!fromEl || !toEl) return;
+  const box = $('#table').getBoundingClientRect();
+  const [x0, y0] = centerOf(fromEl, box), [x1, y1] = centerOf(toEl, box);
+  const el = document.createElement('div');
+  el.className = 'fly-card';
+  el.innerHTML = html;
+  $('#table').appendChild(el);
+  el.animate([{ transform: `translate(${x0}px, ${y0}px) scale(.7) rotate(-10deg)` }, { transform: `translate(${(x0 + x1) / 2}px, ${Math.min(y0, y1) - 40}px) scale(1.1)`, offset: 0.5 }, { transform: `translate(${x1}px, ${y1}px) scale(.9) rotate(4deg)` }], { duration: ms, easing: 'ease-in-out' });
+  await sleep(ms - 30);
+  el.remove();
+}
+
 async function showFx() {
   const g = S.game;
   if (!g || !g.fx.length) return;
   const fx = g.fx.splice(0);
   const box = $('#table').getBoundingClientRect();
-  let wait = 0;
+  let wait = 0, hitPlayed = false;
   for (const f of fx) {
-    if (f.kind === 'cast' && f.player === 1) {
-      const el = document.createElement('div');
-      el.className = 'cast-show';
-      el.innerHTML = `${cardFace(f.code)}<div class="cap">CPU casts ${CARDS[f.code].name}</div>`;
-      $('#table').appendChild(el);
-      setTimeout(() => el.remove(), 1150);
-      wait = Math.max(wait, 750);
-    }
-    if (f.kind === 'hurt' || f.kind === 'heal') {
-      const target = f.ref.t === 'player' ? $(`#av${f.ref.p}`) : document.querySelector(`[data-perm="${f.ref.id}"]`);
-      if (!target) continue;
-      const [x, y] = centerOf(target, box);
-      const el = document.createElement('div');
-      el.className = `float ${f.kind}`;
-      el.textContent = (f.kind === 'hurt' ? '-' : '+') + f.n;
-      el.style.left = `${x}px`; el.style.top = `${y - 20}px`;
-      $('#table').appendChild(el);
-      setTimeout(() => el.remove(), 1300);
-      if (f.ref.t === 'player' && f.kind === 'hurt') { target.classList.remove('hurt'); void target.offsetWidth; target.classList.add('hurt'); }
-      wait = Math.max(wait, 450);
-    }
-    if (f.kind === 'die' || f.kind === 'bounce') {
-      const src = document.querySelector(`[data-perm="${f.id}"]`);
-      if (!src) continue;
-      const r = src.getBoundingClientRect();
-      const el = document.createElement('div');
-      el.className = 'fx-ghost';
-      el.style.cssText = `left:${r.left - box.left}px;top:${r.top - box.top}px;width:${r.width}px;`;
-      el.innerHTML = src.querySelector('.card').outerHTML;
-      $('#table').appendChild(el);
-      setTimeout(() => el.remove(), 800);
-      wait = Math.max(wait, 500);
+    switch (f.kind) {
+      case 'draw': {
+        sfx.play('draw');
+        const mine = f.player === 0;
+        if (mine && g.step === 'draw') { banner('draw', 'Draw!', YOU, 500); }
+        await flyCard($(`#deck${f.player}`), mine ? $('#hand') : $('#oppHand'), cardBack(), mine ? 520 : 380);
+        break;
+      }
+      case 'land': sfx.play('land'); S.popLand = f.player; break;
+      case 'enter': sfx.play('enter'); S.pop.add(f.id); break;
+      case 'cast':
+        sfx.play('cast');
+        if (f.player === 1) {
+          const el = document.createElement('div');
+          el.className = 'cast-show';
+          el.innerHTML = `${cardFace(f.code)}<div class="cap">CPU plays ${CARDS[f.code].name}</div>`;
+          $('#table').appendChild(el);
+          setTimeout(() => el.remove(), 1150);
+          wait = Math.max(wait, 800);
+        }
+        break;
+      case 'breath': sfx.play('zap'); break;
+      case 'freeze': sfx.play('freeze'); break;
+      case 'attack':
+        if (f.player === 1) await banner('first-strike', 'Attack!', CPU, 700, 'attack');
+        else sfx.play('attack');
+        break;
+      case 'block': if (f.pairs.length) sfx.play('block'); break;
+      case 'combat': {
+        // attackers lunge, then BOOM
+        document.querySelectorAll('.slot.attacking').forEach((s) => { s.classList.remove('lunge'); void s.offsetWidth; s.classList.add('lunge'); });
+        await sleep(220);
+        banner('zap', 'Boom!', g.active === 0 ? YOU : CPU, 420);
+        sfx.play('hit'); hitPlayed = true;
+        await sleep(200);
+        break;
+      }
+      case 'hurt': case 'heal': {
+        const target = f.ref.t === 'player' ? $(`#av${f.ref.p}`) : document.querySelector(`[data-perm="${f.ref.id}"]`);
+        if (f.kind === 'heal') sfx.play('heal'); else if (!hitPlayed) { sfx.play(COMBAT_STEPS.has(g.step) ? 'hit' : 'zap'); hitPlayed = true; }
+        if (!target) continue;
+        const [x, y] = centerOf(target, box);
+        const el = document.createElement('div');
+        el.className = `float ${f.kind}`;
+        el.textContent = (f.kind === 'hurt' ? '-' : '+') + f.n;
+        el.style.left = `${x}px`; el.style.top = `${y - 20}px`;
+        $('#table').appendChild(el);
+        setTimeout(() => el.remove(), 1300);
+        if (f.ref.t === 'player' && f.kind === 'hurt') { target.classList.remove('hurt'); void target.offsetWidth; target.classList.add('hurt'); }
+        wait = Math.max(wait, 450);
+        break;
+      }
+      case 'die': case 'bounce': {
+        sfx.play(f.kind === 'die' ? 'die' : 'bounce');
+        const src = document.querySelector(`[data-perm="${f.id}"]`);
+        if (!src) continue;
+        const r = src.getBoundingClientRect();
+        const el = document.createElement('div');
+        el.className = `fx-ghost ${f.kind}`;
+        el.style.cssText = `left:${r.left - box.left}px;top:${r.top - box.top}px;width:${r.width}px;`;
+        el.innerHTML = src.querySelector('.card').outerHTML;
+        $('#table').appendChild(el);
+        setTimeout(() => el.remove(), 800);
+        wait = Math.max(wait, 500);
+        break;
+      }
     }
   }
   if (wait) await sleep(wait);
-}
-
-async function turnBanner() {
-  const g = S.game;
-  const el = document.createElement('div');
-  el.className = 'banner-turn';
-  el.style.boxShadow = `0 0 0 3px ${g.active === 0 ? 'var(--you)' : 'var(--cpu)'}`;
-  el.textContent = g.active === 0 ? 'Your turn' : "CPU's turn";
-  $('#table').appendChild(el);
-  setTimeout(() => el.remove(), 1150);
-  await sleep(g.active === 0 ? 700 : 500);
 }
 
 function renderLog() {
@@ -667,7 +974,13 @@ function renderLog() {
   el.innerHTML = g.log.map((l) => `<p class="${l.kind === 'turn' ? 'turn' : l.kind === 'big' ? 'big' : l.who !== null ? 'p' + l.who : ''}">${l.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join('');
   el.scrollTop = el.scrollHeight;
 }
+function renderTools() {
+  $('#soundBtn i').style.cssText = iconStyle(sfx.isMuted() ? 'mute' : 'sound');
+  $('#logBtn i').style.cssText = iconStyle('scroll');
+  $('#menuBtn i').style.cssText = iconStyle('home');
+}
 
-addEventListener('resize', () => S.game && requestAnimationFrame(drawArrows));
+addEventListener('resize', () => S.game && requestAnimationFrame(() => drawArrows()));
 if (/[?&]debug\b/.test(location.search)) window.TW = { S, render, CARDS };
+renderTools();
 renderMenu();

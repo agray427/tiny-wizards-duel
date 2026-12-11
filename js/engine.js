@@ -119,6 +119,7 @@ export class Game {
     for (let i = 0; i < n; i++) {
       if (!P.library.length) { P.drewFromEmpty = true; this.say(`${P.name} ${this.verb(pl, 'try')} to draw from an empty deck!`, 'bad'); continue; }
       P.hand.push(P.library.shift());
+      if (this.step !== 'setup') this.fx.push({ kind: 'draw', player: pl });
     }
   }
   shuffle(arr) {
@@ -131,6 +132,7 @@ export class Game {
       damage: 0, deathtouched: false, pumpP: 0, pumpT: 0, frozen: false,
     };
     this.battlefield.push(p);
+    if (CARDS[code].type === 'creature') this.fx.push({ kind: 'enter', id: p.id, code, player: controller });
     if (CARDS[code].etb) this.pendingTriggers.push({ sourceId: p.id, code, controller });
     return p;
   }
@@ -355,7 +357,9 @@ export class Game {
     if (act.kind === 'land') {
       const card = P.hand.find((c) => c.id === act.id);
       P.hand = P.hand.filter((c) => c !== card);
-      this.enter(card.code, pl, card.owner).sick = false;
+      const land = this.enter(card.code, pl, card.owner);
+      land.sick = false;
+      this.fx.push({ kind: 'land', player: pl, code: card.code });
       this.landPlayed = true;
       this.say(`${P.name} ${this.verb(pl, 'play')} ${this.name(card)}.`, 'land', pl);
       return true;
@@ -379,6 +383,7 @@ export class Game {
       if (!this.canPay(pl, ab.cost)) return false;
       this.pay(pl, ab.cost);
       this.stack.push({ sid: this.uid++, kind: 'ability', code: src.code, sourceId: src.id, controller: pl, specs: [], targets: [], effect: ab.effect, label: ab.label });
+      this.fx.push({ kind: 'breath', id: src.id, player: pl });
       this.say(`${P.name} ${this.verb(pl, 'use')} ${this.name(src)}'s Fire Breath.`, 'cast', pl);
       return true;
     }
@@ -443,7 +448,7 @@ export class Game {
         for (const r of t) { const p = this.perm(r.id); this.say(`${this.name(p)} goes back to ${p.token ? 'nowhere (Helpers vanish)' : 'its owner\'s hand'}.`, 'info'); this.fx.push({ kind: 'bounce', id: p.id }); this.leave(p, 'hand'); }
         break;
       case 'freeze':
-        for (const r of t) { const p = this.perm(r.id); p.tapped = true; p.frozen = true; this.say(`${this.name(p)} is frozen.`, 'info'); }
+        for (const r of t) { const p = this.perm(r.id); p.tapped = true; p.frozen = true; this.fx.push({ kind: 'freeze', id: p.id }); this.say(`${this.name(p)} is frozen.`, 'info'); }
         break;
       case 'destroy':
         for (const r of t) { const p = this.perm(r.id); this.say(`${this.name(p)} is destroyed.`, 'death'); this.fx.push({ kind: 'die', code: p.code, id: p.id }); this.destroy(p); }
@@ -496,6 +501,7 @@ export class Game {
     if (!chosen.length) { this.combat = null; return; }
     this.combat = { attackers: chosen, blockers: {}, blockerOf: {}, blocked: new Set(), firstStrikeDone: false };
     for (const id of chosen) { this.perm(id).tapped = true; this.combat.blockers[id] = []; }
+    this.fx.push({ kind: 'attack', player: a, ids: chosen.slice() });
     this.say(`${this.players[a].name} ${this.verb(a, 'attack')} with ${chosen.map((id) => this.name(this.perm(id))).join(', ')}.`, 'attack', a);
     yield* this.priority();
 
@@ -515,6 +521,7 @@ export class Game {
         this.combat.blockerOf[b] = aid;
         this.combat.blocked.add(aid);
       }
+      this.fx.push({ kind: 'block', player: d, pairs: Object.entries(this.combat.blockerOf).map(([b, aid]) => [+b, aid]) });
       const lines = Object.entries(this.combat.blockerOf).map(([b, aid]) => `${this.name(this.perm(+b))} blocks ${this.name(this.perm(aid))}`);
       if (lines.length) this.say(lines.join('; ') + '.', 'block', d);
       else this.say(`${this.players[d].name} ${this.verb(d, 'do')}n't block.`, 'block', d);
@@ -573,6 +580,7 @@ export class Game {
       const pw = this.power(B);
       if (pw > 0) hits.push({ source: { controller: d, kw: CARDS[B.code].kw, name: this.name(B) }, ref: { t: 'perm', id: A.id }, n: pw });
     }
+    if (hits.length) this.fx.push({ kind: 'combat', first: kind === 'first' });
     const toPlayers = [0, 0];
     for (const h of hits) { this.damage(h.source, h.ref, h.n); if (h.ref.t === 'player') toPlayers[h.ref.p] += h.n; }
     for (const pl of [0, 1]) if (toPlayers[pl]) this.say(`${this.players[pl].name} ${this.verb(pl, 'take')} ${toPlayers[pl]} damage.`, 'hurt', pl);

@@ -41,8 +41,9 @@
 
   <section id="table" class="screen" hidden>
     <div class="pbar opp">
-      <div class="avatar" id="av1" data-player="1"><span class="life" id="life1">20</span></div>
+      <div class="avatar" id="av1" data-player="1"><div class="hero"></div><div class="heart"><i></i><span id="life1">20</span></div></div>
       <div class="who"><b id="name1">CPU</b><span id="info1"></span><div class="zones"><button class="zone-btn" id="gy1">Graveyard</button></div></div>
+      <div class="deck-pile" id="deck1"><div class="card back"><div class="art" style="background-image:url(art/back.jpg)"></div></div><span class="count" id="decknum1"></span></div>
       <div class="opp-hand" id="oppHand"></div>
       <div class="pbar-spacer"></div>
     </div>
@@ -51,7 +52,7 @@
       <div class="row-zone" id="creatures1"></div>
     </div>
     <div class="midline">
-      <div class="phases" id="phases"></div>
+      <div class="phase-path" id="phases"></div>
       <div class="prompt" id="prompt"></div>
       <div class="stack" id="stack"></div>
     </div>
@@ -61,7 +62,8 @@
     </div>
     <div class="me-bottom">
       <div class="pbar me">
-        <div class="avatar" id="av0" data-player="0"><span class="life" id="life0">20</span></div>
+        <div class="avatar" id="av0" data-player="0"><div class="hero"></div><div class="heart"><i></i><span id="life0">20</span></div></div>
+        <div class="deck-pile" id="deck0"><div class="card back"><div class="art" style="background-image:url(art/back.jpg)"></div></div><span class="count" id="decknum0"></span></div>
         <div class="who"><b id="name0">You</b><span id="info0"></span><div class="zones"><button class="zone-btn" id="gy0">Graveyard</button></div></div>
       </div>
       <div class="hand" id="hand"></div>
@@ -69,7 +71,11 @@
     </div>
     <svg id="arrows" aria-hidden="true"></svg>
     <div id="zoom"></div>
-    <div class="top-tools"><button class="small-btn" id="logBtn">Log</button><button class="small-btn" id="menuBtn">Menu</button></div>
+    <div class="top-tools">
+      <button class="icon-btn" id="soundBtn" aria-label="Sound on or off"><i class="mask-icon"></i></button>
+      <button class="icon-btn" id="logBtn" aria-label="Game log"><i class="mask-icon"></i></button>
+      <button class="icon-btn" id="menuBtn" aria-label="Back to the deck menu"><i class="mask-icon"></i></button>
+    </div>
     <div id="log" hidden></div>
   </section>
   <div id="overlay" class="overlay" hidden></div>
