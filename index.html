@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tiny Wizards Duel</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Play a Tiny Wizards deck against the CPU, with the real Magic rules for every card.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Comic+Neue:ital,wght@0,400;0,700;1,400&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <section id="menu" class="screen">
+    <div class="menu-inner">
+      <div class="logo">
+        <h1>Tiny Wizards Duel</h1>
+        <p>Pick your deck. The CPU gets one of the other four at random.</p>
+      </div>
+      <div class="decks" id="decks"></div>
+      <div class="menu-actions">
+        <button class="btn" id="playBtn" disabled>Pick a deck</button>
+        <span class="record" id="record"></span>
+      </div>
+      <div class="deck-list" id="deckList" hidden></div>
+      <details class="rules-box">
+        <summary>How a game goes</summary>
+        <ul>
+          <li>Both wizards start with 20 life and 7 cards. Get the other wizard to 0 to win (or let them run out of cards to draw).</li>
+          <li>Each turn: draw a card, play one land, then cast spells using your lands. Each land gives 1 mana a turn.</li>
+          <li>Creatures can't attack the turn they arrive (Thunder Giant can). Attacking turns them sideways.</li>
+          <li>When you're attacked, pick which of your creatures block. Damage wears off at the end of each turn.</li>
+          <li>Spells marked "Any time!" can be cast on either turn, even in answer to another spell.</li>
+          <li>Every card works exactly like the real Magic card named under its title.</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
+  <section id="table" class="screen" hidden>
+    <div class="pbar opp">
+      <div class="avatar" id="av1" data-player="1"><span class="life" id="life1">20</span></div>
+      <div class="who"><b id="name1">CPU</b><span id="info1"></span><div class="zones"><button class="zone-btn" id="gy1">Graveyard</button></div></div>
+      <div class="opp-hand" id="oppHand"></div>
+      <div class="pbar-spacer"></div>
+    </div>
+    <div class="board opp">
+      <div class="row-zone lands-row" id="lands1"></div>
+      <div class="row-zone" id="creatures1"></div>
+    </div>
+    <div class="midline">
+      <div class="phases" id="phases"></div>
+      <div class="prompt" id="prompt"></div>
+      <div class="stack" id="stack"></div>
+    </div>
+    <div class="board me">
+      <div class="row-zone" id="creatures0"></div>
+      <div class="row-zone lands-row" id="lands0"></div>
+    </div>
+    <div class="me-bottom">
+      <div class="pbar me">
+        <div class="avatar" id="av0" data-player="0"><span class="life" id="life0">20</span></div>
+        <div class="who"><b id="name0">You</b><span id="info0"></span><div class="zones"><button class="zone-btn" id="gy0">Graveyard</button></div></div>
+      </div>
+      <div class="hand" id="hand"></div>
+      <div class="actions" id="actions"></div>
+    </div>
+    <svg id="arrows" aria-hidden="true"></svg>
+    <div id="zoom"></div>
+    <div class="top-tools"><button class="small-btn" id="logBtn">Log</button><button class="small-btn" id="menuBtn">Menu</button></div>
+    <div id="log" hidden></div>
+  </section>
+  <div id="overlay" class="overlay" hidden></div>
+</div>
+<script type="module" src="js/ui.js"></script>
+</body>
+</html>
