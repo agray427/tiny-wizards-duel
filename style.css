@@ -246,7 +246,7 @@ button { font-family: var(--font-title); }
 .sheet { background: linear-gradient(180deg, #1d2559, #131a42); border-radius: 22px; box-shadow: 0 0 0 2px var(--line), 0 30px 80px rgba(0,0,0,.6);
   padding: 22px; max-width: min(960px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
 .sheet h2 { margin: 0; font-size: clamp(22px, 3.4vh, 32px); }
-.sheet p { margin: 0; font-family: var(--font-body); color: var(--ink-dim); }
+.sheet > p { margin: 0; font-family: var(--font-body); color: var(--ink-dim); }
 .sheet .cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .sheet .cards > div .card { --w: clamp(84px, 12vw, 150px); }
 .sheet .cards .pick { cursor: pointer; border-radius: 10px; transition: transform .15s; }
@@ -423,3 +423,61 @@ button { font-family: var(--font-title); }
   .me-bottom { padding-bottom: 2px; }
 }
 @media (max-width: 640px) { .hand-card { transform: rotate(var(--rot, 0deg)); } }
+
+/* ================= Lands left, spells right =================
+   On the table each side is two columns: lands (piles + mana orbs) on the
+   left, creatures on the right. The hand matches: a land pile, then spells. */
+:root { --cw: clamp(46px, min(8.6vw, 15vh), 136px); }
+.board { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "lands crit"; align-items: center; column-gap: clamp(10px, 2vw, 28px); }
+.board > .lands-row { grid-area: lands; }
+.board > .row-zone:not(.lands-row) { grid-area: crit; min-height: calc(var(--cw) * 88 / 63); }
+.row-zone.lands-row { flex-direction: column; justify-content: center; align-items: center; gap: 10px; min-height: 0; padding: 0; width: clamp(70px, 12vw, 170px); }
+.land-piles { display: flex; gap: 12px; justify-content: center; }
+.lands-row .pile { width: clamp(36px, min(5.2vw, 8vh), 76px); }
+.lands-row .orbs { margin-left: 0; justify-content: center; max-width: 100%; }
+
+.hand { justify-content: center; }
+.hand-lands { display: flex; gap: 12px; align-items: flex-end; flex: none; margin-right: clamp(14px, 2.4vw, 36px); padding-right: clamp(12px, 2vw, 30px); border-right: 2px dashed rgba(255, 255, 255, .2); align-self: stretch; }
+.hand-spells { display: flex; align-items: flex-end; min-width: 0; }
+.hand-card.land-pile { margin-left: 0; --rot: 0deg; --lift: 0px; }
+.land-pile .sizer { visibility: hidden; }
+.land-pile .layer { position: absolute; left: 0; top: 0; }
+.land-pile .count { position: absolute; z-index: 3; right: -10px; top: -10px; min-width: 28px; height: 28px; padding: 0 6px; box-sizing: border-box; border-radius: 99px; background: #fff; color: #1b1030; font-size: 16px; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+.hand-empty { width: calc(var(--hw) * .7); aspect-ratio: 63 / 88; box-sizing: border-box; border: 2px dashed rgba(255,255,255,.25); border-radius: 10px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; color: var(--ink-dim); align-self: flex-end; }
+
+.impact { position: absolute; z-index: 48; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, #fff 0, #ffe066 32%, rgba(255, 140, 60, .6) 52%, rgba(255, 120, 60, 0) 70%); display: flex; align-items: center; justify-content: center; animation: impact .6s ease-out forwards; }
+.impact i { width: 52%; height: 52%; background: #fff; }
+@keyframes impact { 0% { transform: scale(.2); opacity: 1; } 55% { transform: scale(1.25); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
+
+.sheet.question { max-width: min(620px, 100%); }
+.sheet.question .pb-icon.q { --c: #9b7bff; width: clamp(76px, 12vh, 108px); }
+.sheet.question .cards > div .card { --w: clamp(96px, 14vw, 150px); }
+.link-btn { border: 0; background: none; color: var(--ink-dim); text-decoration: underline; cursor: pointer; font-family: var(--font-body); font-size: 13px; padding: 4px; }
+.btn.small { padding: 9px 18px; font-size: 15px; }
+.undo-btn { background: rgba(155, 123, 255, .22); box-shadow: inset 0 0 0 2px #9b7bff; }
+
+@media (max-width: 640px) {
+  :root { --cw: clamp(42px, 17vw, 78px); }
+  .row-zone.lands-row { width: 64px; gap: 6px; }
+  .land-piles { flex-direction: column; gap: 6px; align-items: center; }
+  .lands-row .pile { width: 40px; }
+  .board { column-gap: 8px; }
+  .hand-lands { margin-right: 10px; padding-right: 8px; }
+  .land-pile .count { min-width: 22px; height: 22px; font-size: 13px; right: -6px; top: -6px; }
+  .me-bottom .actions .undo-btn span { display: none; }
+}
+.toast { position: absolute; z-index: 66; transform: translate(-50%, -100%); max-width: 220px; padding: 8px 12px; border-radius: 12px; background: #fff; color: #1b1030; font-family: var(--font-body); font-size: 14px; text-align: center; box-shadow: 0 6px 18px rgba(0,0,0,.45); pointer-events: none; animation: toastIn 2.6s ease forwards; }
+@keyframes toastIn { 0% { opacity: 0; transform: translate(-50%, -80%); } 10%, 85% { opacity: 1; transform: translate(-50%, -100%); } 100% { opacity: 0; } }
+.sound-btn { height: 42px; border: 0; border-radius: 21px; padding: 0 14px 0 10px; cursor: pointer; display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font-size: 14px; }
+.sound-btn i { width: 24px; height: 24px; background: var(--ink); }
+.sound-btn.off { background: rgba(255, 95, 109, .25); box-shadow: inset 0 0 0 2px var(--bad); }
+.sound-btn:focus-visible { outline: 3px solid #fff; }
+@media (max-width: 640px) { .sound-btn span { display: none; } .sound-btn { width: 40px; height: 40px; padding: 0; justify-content: center; } .pbar.opp { padding-right: 140px; } }
+.sheet.question > p { font-size: clamp(15px, 2vh, 18px); color: var(--ink); line-height: 1.4; max-width: 48ch; }
+@media (max-width: 640px) {
+  .me-bottom .who b, .me-bottom .who > span { display: none; }
+  .me-bottom .pbar { gap: 8px; }
+  .me-bottom .actions { gap: 6px; }
+}
+@media (max-width: 640px) { .me-bottom .pbar { overflow: hidden; } }

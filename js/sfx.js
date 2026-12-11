@@ -9,7 +9,7 @@ export function unlock() {
     if (!ctx) {
       ctx = new (window.AudioContext || window.webkitAudioContext)();
       master = ctx.createGain();
-      master.gain.value = 0.55;
+      master.gain.value = 0.4;
       master.connect(ctx.destination);
     }
     if (ctx.state === 'suspended') ctx.resume();
@@ -64,21 +64,24 @@ const SOUNDS = {
   bonk: () => { tone({ f: 200, f2: 120, dur: 0.16, type: 'square', vol: 0.08, lp: 900 }); },
   pickup: () => tone({ f: 500, f2: 900, dur: 0.1, vol: 0.12, type: 'triangle' }),
   draw: () => { noise({ dur: 0.25, f: 700, f2: 3500, vol: 0.22, q: 0.8 }); tone({ f: 880, t: 0.12, dur: 0.12, vol: 0.06, type: 'triangle' }); },
-  land: () => { tone({ f: 150, f2: 55, dur: 0.3, vol: 0.45 }); noise({ dur: 0.12, f: 400, vol: 0.12, type: 'lowpass' }); tone({ f: 523, t: 0.08, dur: 0.4, vol: 0.07, type: 'triangle' }); },
-  cast: () => notes([523, 659, 784, 1047, 1319], 0.055, { dur: 0.28, type: 'triangle', vol: 0.12 }),
-  enter: () => { tone({ f: 260, f2: 820, dur: 0.12, vol: 0.22 }); notes([523, 659, 784], 0.0, { t: 0.1, dur: 0.45, vol: 0.06, type: 'triangle' }); },
-  attack: () => { tone({ f: 196, dur: 0.22, type: 'sawtooth', vol: 0.12, lp: 1400 }); tone({ f: 294, t: 0.18, dur: 0.42, type: 'sawtooth', vol: 0.13, lp: 1600 }); noise({ dur: 0.15, f: 120, type: 'lowpass', vol: 0.3 }); },
+  land: () => { tone({ f: 150, f2: 55, dur: 0.25, vol: 0.4 }); noise({ dur: 0.1, f: 400, vol: 0.1, type: 'lowpass' }); },
+  cast: () => notes([784, 1175], 0.06, { dur: 0.18, type: 'triangle', vol: 0.08 }),
+  enter: () => tone({ f: 260, f2: 820, dur: 0.12, vol: 0.18 }),
+  attack: () => { tone({ f: 220, f2: 330, dur: 0.25, type: 'sawtooth', vol: 0.08, lp: 1400 }); noise({ dur: 0.15, f: 120, type: 'lowpass', vol: 0.25 }); },
   block: () => { [523, 787, 1243, 1652].forEach((f) => tone({ f, dur: 0.45, vol: 0.06, type: 'square', lp: 4000 })); noise({ dur: 0.08, f: 5000, type: 'highpass', vol: 0.15 }); },
   hit: () => { noise({ dur: 0.35, f: 900, f2: 80, type: 'lowpass', vol: 0.5 }); tone({ f: 140, f2: 40, dur: 0.35, vol: 0.4 }); },
   zap: () => { noise({ dur: 0.3, f: 3000, f2: 300, q: 2, vol: 0.25 }); tone({ f: 1200, f2: 150, dur: 0.3, type: 'sawtooth', vol: 0.07, lp: 3000 }); },
-  heal: () => notes([784, 988, 1175, 1568], 0.07, { dur: 0.4, vol: 0.09 }),
+  heal: () => notes([988, 1319], 0.08, { dur: 0.25, vol: 0.07 }),
   die: () => { noise({ dur: 0.45, f: 2000, f2: 150, vol: 0.25 }); tone({ f: 500, f2: 90, dur: 0.45, type: 'triangle', vol: 0.12 }); },
   bounce: () => { tone({ f: 300, f2: 1400, dur: 0.28, vol: 0.14, type: 'triangle' }); noise({ dur: 0.25, f: 800, f2: 4000, vol: 0.1 }); },
   freeze: () => { notes([1568, 2093, 2637, 3136], 0.05, { dur: 0.5, vol: 0.05, vib: 20 }); noise({ dur: 0.5, f: 6000, type: 'highpass', vol: 0.06 }); },
-  turnYou: () => { tone({ f: 1047, dur: 0.6, vol: 0.12 }); tone({ f: 1568, dur: 0.6, vol: 0.05 }); tone({ f: 1319, t: 0.16, dur: 0.8, vol: 0.12 }); tone({ f: 1976, t: 0.16, dur: 0.8, vol: 0.04 }); },
-  turnCpu: () => { tone({ f: 392, dur: 0.7, vol: 0.13, type: 'triangle' }); tone({ f: 330, t: 0.2, dur: 0.8, vol: 0.12, type: 'triangle' }); },
-  phase: () => tone({ f: 1320, dur: 0.08, vol: 0.06 }),
-  night: () => notes([784, 659], 0.22, { dur: 0.5, vol: 0.07 }),
+  turnYou: () => tone({ f: 1047, dur: 0.45, vol: 0.09 }),
+  turnCpu: () => tone({ f: 392, dur: 0.45, vol: 0.09, type: 'triangle' }),
+  hmm: () => { tone({ f: 440, dur: 0.18, vol: 0.12, type: 'triangle' }); tone({ f: 587, t: 0.16, dur: 0.32, vol: 0.12, type: 'triangle', vib: 8 }); },
+  rewind: () => { tone({ f: 1400, f2: 300, dur: 0.4, vol: 0.12, type: 'triangle' }); noise({ dur: 0.35, f: 4000, f2: 600, vol: 0.12 }); },
+  swing: () => noise({ dur: 0.18, f: 1500, f2: 400, q: 1.5, vol: 0.18 }),
+  phase: () => {},
+  night: () => {},
   win: () => { notes([523, 659, 784], 0.13, { dur: 0.3, vol: 0.13, type: 'triangle' }); tone({ f: 1047, t: 0.42, dur: 1.0, vol: 0.15, type: 'triangle' }); tone({ f: 1319, t: 0.42, dur: 1.0, vol: 0.07 }); },
   lose: () => notes([392, 370, 349, 294], 0.3, { dur: 0.42, vol: 0.12, type: 'sawtooth', lp: 900, vib: 6 }),
 };

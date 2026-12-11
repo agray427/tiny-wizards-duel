@@ -29,7 +29,10 @@ export const STEPS = [
 ];
 
 export class Game {
-  constructor({ colors, names = ['You', 'CPU'], seed = Date.now(), first = null, maxTurns = 80 }) {
+  // freeMulligans (Tiny Wizards house rule): a mulligan is a fresh 7 cards
+  // with nothing put on the bottom. Off = the London mulligan.
+  constructor({ colors, names = ['You', 'CPU'], seed = Date.now(), first = null, maxTurns = 80, freeMulligans = true }) {
+    this.freeMulligans = freeMulligans;
     this.rand = rng(seed);
     this.uid = 1;
     this.players = [0, 1].map((i) => ({
@@ -247,11 +250,11 @@ export class Game {
         const ans = yield { type: 'mulligan', player: pl, mulligans: P.mulligans };
         if (ans !== 'mulligan') break;
         P.mulligans++;
-        this.say(`${P.name} ${this.verb(pl, 'take')} a mulligan.`);
+        this.say(`${P.name} ${this.verb(pl, 'take')} a ${this.freeMulligans ? 'free ' : ''}mulligan.`);
         P.library.push(...P.hand.splice(0));
         this.shuffle(P.library);
       }
-      if (P.mulligans) {
+      if (P.mulligans && !this.freeMulligans) {
         let ids = yield { type: 'bottom', player: pl, count: P.mulligans };
         ids = this.pickIds(P.hand, ids, P.mulligans);
         for (const id of ids) P.library.push(P.hand.splice(P.hand.findIndex((c) => c.id === id), 1)[0]);
@@ -555,15 +558,17 @@ export class Game {
     const a = this.active, d = this.opp(a);
     const deals = (p) => kind === 'all' || (kind === 'first' ? this.has(p, 'firstStrike') : !this.has(p, 'firstStrike'));
     const hits = []; // { source, ref, n }
+    const strikes = []; // who swings at whom, for the screen
     for (const aid of c.attackers) {
       const A = this.perm(aid);
       if (!A || !deals(A)) continue;
       let pw = this.power(A);
       if (pw <= 0) continue;
       const src = { controller: a, kw: CARDS[A.code].kw, name: this.name(A) };
-      if (!c.blocked.has(aid)) { hits.push({ source: src, ref: { t: 'player', p: d }, n: pw }); continue; }
+      if (!c.blocked.has(aid)) { hits.push({ source: src, ref: { t: 'player', p: d }, n: pw }); strikes.push({ from: aid, to: { t: 'player', p: d } }); continue; }
       const blockers = this.orderBlockers(A, c.blockers[aid].map((id) => this.perm(id)).filter(Boolean));
-      if (!blockers.length) { if (this.has(A, 'trample')) hits.push({ source: src, ref: { t: 'player', p: d }, n: pw }); continue; }
+      if (!blockers.length) { if (this.has(A, 'trample')) { hits.push({ source: src, ref: { t: 'player', p: d }, n: pw }); strikes.push({ from: aid, to: { t: 'player', p: d } }); } continue; }
+      strikes.push({ from: aid, to: { t: 'perm', id: blockers[0].id } });
       const dt = this.has(A, 'deathtouch');
       const assigned = blockers.map(() => 0);
       blockers.forEach((B, i) => {
@@ -578,9 +583,9 @@ export class Game {
       const B = this.perm(+bid), A = this.perm(aid);
       if (!B || !A || !deals(B)) continue;
       const pw = this.power(B);
-      if (pw > 0) hits.push({ source: { controller: d, kw: CARDS[B.code].kw, name: this.name(B) }, ref: { t: 'perm', id: A.id }, n: pw });
+      if (pw > 0) { hits.push({ source: { controller: d, kw: CARDS[B.code].kw, name: this.name(B) }, ref: { t: 'perm', id: A.id }, n: pw }); strikes.push({ from: B.id, to: { t: 'perm', id: A.id }, back: true }); }
     }
-    if (hits.length) this.fx.push({ kind: 'combat', first: kind === 'first' });
+    if (hits.length) this.fx.push({ kind: 'combat', first: kind === 'first', strikes });
     const toPlayers = [0, 0];
     for (const h of hits) { this.damage(h.source, h.ref, h.n); if (h.ref.t === 'player') toPlayers[h.ref.p] += h.n; }
     for (const pl of [0, 1]) if (toPlayers[pl]) this.say(`${this.players[pl].name} ${this.verb(pl, 'take')} ${toPlayers[pl]} damage.`, 'hurt', pl);

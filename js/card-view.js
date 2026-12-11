@@ -35,6 +35,8 @@ export const CUSTOM_ICONS = {
   play: svgUrl('<path d="M30 14l56 36-56 36z" stroke="#000" stroke-width="10" stroke-linejoin="round"/>'),
   home: svgUrl('<path d="M50 10L6 48h13v42h24V66h14v24h24V48h13z"/>'),
   scroll: svgUrl('<rect x="18" y="10" width="64" height="80" rx="10"/><path d="M32 32h36M32 50h36M32 68h24" stroke="#fff" stroke-width="8" stroke-linecap="round"/>'),
+  undo: svgUrl('<path d="M36 30h30a24 24 0 0 1 0 48H40" fill="none" stroke="#000" stroke-width="13" stroke-linecap="round"/><path d="M42 8L12 30l30 22z"/>'),
+  question: svgUrl('<path d="M32 34a18 18 0 1 1 26 16c-6 3-8 7-8 13v4" fill="none" stroke="#000" stroke-width="13" stroke-linecap="round"/><circle cx="50" cy="86" r="8"/>'),
   again: svgUrl('<path d="M50 14a36 36 0 1 0 34 24" fill="none" stroke="#000" stroke-width="13" stroke-linecap="round"/><path d="M50 0l22 16-22 16z"/>'),
 };
 export const iconStyle = (name) => `--icon:${CUSTOM_ICONS[name] || `url(icons/${name}.svg)`}`;

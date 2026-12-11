@@ -22,6 +22,8 @@
       <div class="decks" id="decks"></div>
       <div class="menu-actions">
         <button class="btn" id="playBtn" disabled>Pick a deck</button>
+        <button class="btn ghost small" id="soundToggle"></button>
+        <button class="btn ghost small" id="qToggle"></button>
         <span class="record" id="record"></span>
       </div>
       <div class="deck-list" id="deckList" hidden></div>
@@ -29,11 +31,13 @@
         <summary>How a game goes</summary>
         <ul>
           <li>Both wizards start with 20 life and 7 cards. Get the other wizard to 0 to win (or let them run out of cards to draw).</li>
+          <li>Don't like your first 7 cards? Tap "New cards" to shuffle and draw 7 fresh ones. Mulligans are free in Tiny Wizards.</li>
           <li>Each turn: draw a card, play one land, then cast spells using your lands. Each land gives 1 mana a turn.</li>
           <li>Creatures can't attack the turn they arrive (Thunder Giant can). Attacking turns them sideways.</li>
           <li>When you're attacked, pick which of your creatures block. Damage wears off at the end of each turn.</li>
           <li>Spells marked "Any time!" can be cast on either turn, even in answer to another spell.</li>
           <li>Every card works exactly like the real Magic card named under its title.</li>
+          <li>Lands sit on the left, everything else on the right. Changed your mind? "Go back" undoes your last choice.</li>
         </ul>
       </details>
     </div>
@@ -72,7 +76,7 @@
     <svg id="arrows" aria-hidden="true"></svg>
     <div id="zoom"></div>
     <div class="top-tools">
-      <button class="icon-btn" id="soundBtn" aria-label="Sound on or off"><i class="mask-icon"></i></button>
+      <button class="sound-btn" id="soundBtn" aria-label="Turn sound on or off"><i class="mask-icon"></i><span>Sound on</span></button>
       <button class="icon-btn" id="logBtn" aria-label="Game log"><i class="mask-icon"></i></button>
       <button class="icon-btn" id="menuBtn" aria-label="Back to the deck menu"><i class="mask-icon"></i></button>
     </div>
