@@ -481,3 +481,6 @@ button { font-family: var(--font-title); }
   .me-bottom .actions { gap: 6px; }
 }
 @media (max-width: 640px) { .me-bottom .pbar { overflow: hidden; } }
+body { -webkit-touch-callout: none; }
+.card, .hand-card, .slot, .card .art { -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
+.hand, .hand-card, .slot, .board { touch-action: none; }

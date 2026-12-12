@@ -292,27 +292,67 @@ function trick(g, d) {
 }
 
 // ---------- targets for triggers (and fallback for spells) ----------
+// Picks targets for any spell or ability: the CPU's own triggers, and the
+// hint the screen shows you (same brain, so the hint is the bot's move).
 function targets(g, d) {
   const me = d.player;
   if (d.plan && d.plan.length >= d.min && d.plan.every((r) => d.options.some((o) => g.sameRef(o, r)))) return d.plan;
   const opts = d.options;
-  const perms = opts.filter((o) => o.t === 'perm').map((o) => g.perm(o.id));
-  const eff = d.source.kind === 'spell' ? CARDS[d.source.code].effect : CARDS[d.source.code].etb?.effect;
-  if (eff === 'bounce') {
-    const theirs = perms.filter((p) => p.controller !== me);
-    const t = best(theirs, (p) => value(g, p) + (p.token ? 2 : 0) + CARDS[p.code].mv * 0.5);
-    if (t) return [ref(t)];
-    const mine = perms.filter((p) => p.controller === me);
-    const reuse = best(mine, (p) => (CARDS[p.code].etb ? 3 : 0) - value(g, p) - (p.token ? 5 : 0));
-    return [ref(reuse || mine[0])];
-  }
-  if (eff === 'regrow') {
-    const cards = opts.map((o) => g.players[me].graveyard.find((c) => c.id === o.id));
-    const t = best(cards, (c) => CARDS[c.code].mv + CARDS[c.code].p);
-    return [{ t: 'card', id: t.id }];
-  }
+  const perms = opts.filter((o) => o.t === 'perm').map((o) => g.perm(o.id)).filter(Boolean);
+  const theirs = perms.filter((p) => p.controller !== me);
+  const mine = perms.filter((p) => p.controller === me);
   const oppPlayer = opts.find((o) => o.t === 'player' && o.p !== me);
+  const eff = d.source.kind === 'spell' ? CARDS[d.source.code].effect : CARDS[d.source.code].etb?.effect;
+  const byValue = (p) => value(g, p) + (inCombat(g, p) ? 1 : 0);
+  switch (eff) {
+    case 'bounce': {
+      const t = best(theirs, (p) => value(g, p) + (p.token ? 2 : 0) + CARDS[p.code].mv * 0.5);
+      if (t) return [ref(t)];
+      const reuse = best(mine, (p) => (CARDS[p.code].etb ? 3 : 0) - value(g, p) - (p.token ? 5 : 0));
+      return reuse ? [ref(reuse)] : opts.slice(0, d.min);
+    }
+    case 'regrow': {
+      const cards = opts.map((o) => g.players[me].graveyard.find((c) => c.id === o.id)).filter(Boolean);
+      const t = best(cards, (c) => CARDS[c.code].mv + CARDS[c.code].p);
+      return t ? [{ t: 'card', id: t.id }] : opts.slice(0, d.min);
+    }
+    case 'destroy': {
+      const t = best(theirs, byValue);
+      if (t) return [ref(t)];
+      break;
+    }
+    case 'zap2': case 'zap3': {
+      const dmg = eff === 'zap2' ? 2 : 3;
+      if (oppPlayer && g.players[g.opp(me)].life <= dmg) return [oppPlayer];
+      const t = best(theirs.filter((p) => dmg >= lethalTo(g, p)), byValue);
+      if (t) return [ref(t)];
+      if (oppPlayer) return [oppPlayer];
+      break;
+    }
+    case 'freeze': {
+      const list = theirs.slice().sort((a, b) => byValue(b) - byValue(a)).slice(0, d.max);
+      if (list.length) return list.map(ref);
+      return [];
+    }
+    case 'grow3': {
+      const fighting = mine.filter((p) => inCombat(g, p));
+      const t = best(fighting.length ? fighting : mine, byValue);
+      if (t) return [ref(t)];
+      break;
+    }
+    case 'bite': {
+      if (d.spec === 'ownCreature') { const t = best(mine, (p) => g.power(p)); if (t) return [ref(t)]; break; }
+      const biter = g.perm(d.picked?.[0]?.[0]?.id);
+      const pw = biter ? g.power(biter) : 0;
+      const killable = theirs.filter((p) => pw >= lethalTo(g, p));
+      const t = best(killable.length ? killable : theirs, byValue);
+      if (t) return [ref(t)];
+      break;
+    }
+  }
   if (oppPlayer) return [oppPlayer];
+  // never point at your own things when the other side is an option
+  if (theirs.length) return [ref(best(theirs, byValue))].slice(0, Math.max(d.min, 1));
   return opts.slice(0, d.min);
 }
 

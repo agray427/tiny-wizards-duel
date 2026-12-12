@@ -809,16 +809,27 @@ $('#table').addEventListener('pointerdown', (e) => {
   } else if (slot && d.type === 'blockers' && d.options[+slot.dataset.perm]) {
     drag = { ...base, kind: 'block', el: slot, id: +slot.dataset.perm };
   }
+  // keep the finger on this card even if the browser wants to scroll or the card moves
+  if (drag) { drag.lastX = e.clientX; drag.lastY = e.clientY; try { drag.el.setPointerCapture(e.pointerId); } catch { /* not supported */ } }
 });
 addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.pid) return;
+  drag.lastX = e.clientX; drag.lastY = e.clientY;
   const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
-  if (!drag.moved && Math.hypot(dx, dy) < 12) return;
+  if (!drag.moved && Math.hypot(dx, dy) < 8) return;
   if (!drag.moved) startDrag(drag);
   moveDrag(drag, e, dx, dy);
 });
 addEventListener('pointerup', (e) => { if (drag && e.pointerId === drag.pid) endDrag(e); });
-addEventListener('pointercancel', () => { if (drag) { cleanupDrag(drag); drag = null; } });
+// Phones sometimes cancel a touch halfway (they decide it was a scroll). If the
+// card was already moving, finish the drop where the finger was.
+addEventListener('pointercancel', (e) => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  if (drag.moved) endDrag({ clientX: drag.lastX, clientY: drag.lastY });
+  else { cleanupDrag(drag); drag = null; }
+});
+document.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
+$('#table').addEventListener('contextmenu', (e) => { if (e.target.closest('.hand-card, .slot')) e.preventDefault(); });
 
 // Where a dragged card may land. Harmful spells only light up the other
 // side and helpful ones only yours, so a toddler can't zap themselves by
@@ -883,7 +894,7 @@ function endDrag(e) {
   if (!d) return;
   if (dr.kind === 'hand') {
     const handTop = $('#hand').getBoundingClientRect().top;
-    if (e.clientY > handTop + 10) { render(); return; } // dropped back in the hand
+    if (e.clientY > handTop + 10) { toast(dr.el, 'Drag it up onto the table!'); render(); return; } // dropped back in the hand
     const def = CARDS[dr.el.dataset.code];
     const slot = under?.closest('.slot');
     const av = under?.closest('.avatar');
@@ -912,41 +923,50 @@ function scheduleHint() {
   if (!S.pending || S.pending.player !== 0) return;
   S.hintTimer = setTimeout(showHint, HINT_DELAY);
 }
+// The hand shows what the CPU's brain would do in your place: the same
+// decide() the bot plays with. It only shows; the child still chooses.
 function showHint() {
   const d = S.pending;
   const g = S.game;
-  if (!d || !$('#overlay').hidden || drag) return;
+  if (!d || d.player !== 0 || !$('#overlay').hidden || drag) return;
+  let rec = null;
+  try { rec = decide(g, d); } catch { rec = null; }
   const handOf = (id) => document.querySelector(`[data-card="${id}"]`);
   const slotOf = (id) => document.querySelector(`[data-perm="${id}"]`);
+  const btn = () => $('#actions .big-btn');
   let from = null, to = null, tap = false, carry = null;
   if (d.type === 'priority') {
-    const myMain = g.active === 0 && (g.step === 'main1' || g.step === 'main2') && !g.stack.length;
-    const land = d.actions.find((a) => a.kind === 'land');
-    const cast = d.actions.find((a) => a.kind === 'cast' && (myMain || CARDS[a.code].type === 'instant'));
-    if (myMain && land) { from = handOf(land.id); to = $('#lands0'); carry = land.code; }
-    else if (myMain && cast) {
-      from = handOf(cast.id); carry = cast.code;
-      const t = dropTargetsFor(cast.code);
-      to = (t.length && refEl(t[0])) || $('#creatures0');
-    } else { from = $('#actions .big-btn'); tap = true; }
+    if (rec?.kind === 'land') { from = handOf(rec.id); to = $('#lands0'); carry = rec.code; }
+    else if (rec?.kind === 'cast') {
+      const code = g.players[0].hand.find((c) => c.id === rec.id)?.code;
+      const last = rec.plan?.[rec.plan.length - 1]?.[0];
+      from = handOf(rec.id); carry = code;
+      to = (last && refEl(last)) || (CARDS[code]?.type === 'creature' ? $('#creatures0') : $('#creatures1'));
+    } else if (rec?.kind === 'activate') { from = slotOf(rec.id); tap = true; }
+    else { from = btn(); tap = true; }
   } else if (d.type === 'attackers') {
-    const id = d.options.find((x) => !S.sel.attackers.has(x));
-    if (id !== undefined) { from = slotOf(id); to = 'up'; } else { from = $('#actions .big-btn'); tap = true; }
+    const want = (rec || []).filter((id) => !S.sel.attackers.has(id));
+    const extra = [...S.sel.attackers].filter((id) => !(rec || []).includes(id));
+    if (want.length) { from = slotOf(want[0]); to = 'up'; }
+    else if (extra.length) { from = slotOf(extra[0]); to = 'down'; }
+    else { from = btn(); tap = true; }
   } else if (d.type === 'blockers') {
-    const free = Object.entries(d.options).find(([b]) => S.sel.blocks[b] === undefined);
-    if (free && !Object.keys(S.sel.blocks).length) { from = slotOf(free[0]); to = slotOf(free[1][0]); } else { from = $('#actions .big-btn'); tap = true; }
+    const todo = Object.entries(rec || {}).filter(([b, a]) => S.sel.blocks[b] !== a);
+    if (todo.length) { from = slotOf(todo[0][0]); to = slotOf(todo[0][1]); }
+    else { from = btn(); tap = true; }
   } else if (d.type === 'targets') {
-    const o = d.options.find((r) => !(r.t === 'player' && r.p === 0)) || d.options[0];
-    from = o && refEl(o); tap = true;
+    const pick = (rec || []).find((r) => !S.sel.targets.some((x) => g.sameRef(x, r)));
+    from = pick ? refEl(pick) : btn();
+    tap = true;
   }
   if (!from) return;
   const box = $('#table').getBoundingClientRect();
   const [x0, y0] = centerOf(from, box);
-  const [x1, y1] = to === 'up' ? [x0, y0 - 80] : to ? centerOf(to, box) : [x0, y0];
+  const [x1, y1] = to === 'up' ? [x0, y0 - 80] : to === 'down' ? [x0, y0 + 80] : to ? centerOf(to, box) : [x0, y0];
   const hand = document.createElement('div');
   hand.className = 'hint-hand';
   hand.innerHTML = HAND_SVG;
-  const T = (x, y, s = 1) => `translate(${x}px, ${y}px) scale(${s})`;
+  const T = (x, y, sc = 1) => `translate(${x}px, ${y}px) scale(${sc})`;
   const frames = tap
     ? [{ transform: T(x0, y0 + 40), opacity: 0 }, { transform: T(x0, y0), opacity: 1, offset: 0.25 }, { transform: T(x0, y0, 0.82), offset: 0.38 }, { transform: T(x0, y0), offset: 0.5 }, { transform: T(x0, y0, 0.82), offset: 0.62 }, { transform: T(x0, y0), opacity: 1, offset: 0.8 }, { transform: T(x0, y0 + 20), opacity: 0 }]
     : [{ transform: T(x0, y0), opacity: 0 }, { transform: T(x0, y0, 0.85), opacity: 1, offset: 0.18 }, { transform: T(x1, y1, 0.85), opacity: 1, offset: 0.72 }, { transform: T(x1, y1), opacity: 0 }];
