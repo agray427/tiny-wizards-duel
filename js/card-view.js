@@ -5,14 +5,14 @@
 // All sizes are in cqw (percent of the card's width).
 import { CARDS, COLORS, KW_LABEL } from './cards.js';
 
-const ICONS = {
+export const ICONS = {
   W02: 'Flying', W03: 'Helper', W04: 'First Strike; Helper', W06: 'Flying; Heal',
   U01: 'Flying', U02: 'Flying; Draw', U03: 'Flying', U04: 'Flying; Go Home', U05: 'Flying', U06: 'Go Home', U07: 'Freeze',
   B01: 'Deathtouch', B02: 'Lifelink', B03: "Flying; Can't Block", B05: 'Destroy', B06: 'Bring Back', B07: 'Flying; Drain',
   R01: 'Zap', R02: 'Zap', R03: 'Zap', R05: 'Flying; Fire Breath', R06: 'Haste', R07: 'Flying; Fire Breath',
   G01: 'Grow', G02: 'Bite', G03: 'Trample', G06: 'Reach', G07: 'Trample',
 };
-const ICON_FILE = {
+export const ICON_FILE = {
   Flying: 'flying', Reach: 'reach', 'First Strike': 'first-strike', Deathtouch: 'deathtouch', Lifelink: 'lifelink',
   Trample: 'trample', Haste: 'haste', "Can't Block": 'cant-block', 'Fire Breath': 'fire-breath', Helper: 'helper',
   Heal: 'heal', Draw: 'draw', 'Go Home': 'go-home', Freeze: 'freeze', Destroy: 'destroy', 'Bring Back': 'bring-back',

@@ -484,3 +484,4 @@ button { font-family: var(--font-title); }
 body { -webkit-touch-callout: none; }
 .card, .hand-card, .slot, .card .art { -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
 .hand, .hand-card, .slot, .board { touch-action: none; }
+.menu-links { margin: 0 0 14px; } .menu-links a { color: var(--go); }

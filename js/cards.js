@@ -3,11 +3,11 @@
 // cost: { generic, W, U, B, R, G }
 
 export const COLORS = {
-  W: { name: 'White', land: 'Plains', deck: 'Shields & Helpers' },
-  U: { name: 'Blue', land: 'Island', deck: 'Sky Tricks' },
-  B: { name: 'Black', land: 'Swamp', deck: 'Night Bites' },
-  R: { name: 'Red', land: 'Mountain', deck: 'Zaps & Dragons' },
-  G: { name: 'Green', land: 'Forest', deck: 'Big Beasts' },
+  W: { name: 'White', land: 'Plains', deck: 'Team Up', plan: 'Call lots of friends, more than anyone can block.' },
+  U: { name: 'Blue', land: 'Island', deck: 'Sky Flyers', plan: 'Fly over everybody and send blockers home.' },
+  B: { name: 'Black', land: 'Swamp', deck: 'Spooky Night', plan: 'Destroy their best creature, then dig yours back up.' },
+  R: { name: 'Red', land: 'Mountain', deck: 'Fire & Dragons', plan: 'Zap anything in the way, then dragons breathe fire.' },
+  G: { name: 'Green', land: 'Forest', deck: 'Big Beasts', plan: 'Be the biggest and stomp right through.' },
 };
 
 const c = (s) => {
@@ -87,6 +87,6 @@ export function deckList(color) {
 }
 
 export const KW_LABEL = {
-  flying: 'Flies', reach: 'Reach', firstStrike: 'First strike', deathtouch: 'Deathtouch',
+  flying: 'Flying', reach: 'Reach', firstStrike: 'First strike', deathtouch: 'Deathtouch',
   lifelink: 'Lifelink', trample: 'Trample', haste: 'Haste', cantBlock: "Can't block",
 };

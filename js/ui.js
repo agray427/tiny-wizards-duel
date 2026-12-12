@@ -15,15 +15,13 @@ const HOVER = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const ORDER = ['W', 'U', 'B', 'R', 'G'];
 const COLOR_KEY = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
 const DECK_INFO = {
-  W: { hero: 'W06', blurb: 'Lots of little soldiers, Helpers and a Kind Angel.' },
-  U: { hero: 'U05', blurb: 'Flyers that send blockers home and freeze attackers.' },
-  B: { hero: 'B07', blurb: 'Vampires, a poison rat and Destroy!' },
-  R: { hero: 'R07', blurb: 'Zap anything, then let the dragons breathe fire.' },
-  G: { hero: 'G07', blurb: 'Huge beasts that stomp right over blockers.' },
+  W: { hero: 'W06' }, U: { hero: 'U05' }, B: { hero: 'B07' }, R: { hero: 'R07' }, G: { hero: 'G07' },
 };
+for (const c of Object.keys(DECK_INFO)) DECK_INFO[c].blurb = `"${COLORS[c].plan}"`;
 const YOU = '#4fb4ff', CPU = '#ff7a5c';
 // The path a turn walks along: draw, play, fight, play, sleep.
-const PATH = [['draw', 'draw', 'Draw'], ['main1', 'sorcery', 'Play'], ['combat', 'first-strike', 'Fight'], ['main2', 'sorcery', 'Play'], ['end', 'moon', 'End']];
+// The turn chant from the rules: Wake up, draw, land, play, fight, done!
+const PATH = [['draw', 'draw', 'Wake up and draw'], ['main1', 'sorcery', 'Land and play'], ['combat', 'first-strike', 'Fight'], ['main2', 'sorcery', 'Play more'], ['end', 'moon', 'Done']];
 const COMBAT_STEPS = new Set(['begin_combat', 'attackers', 'blockers', 'first_damage', 'damage', 'end_combat']);
 const HAND_SVG = '<svg viewBox="0 0 64 80" width="100%" height="100%"><path d="M24 4c4 0 7 3 7 7v25l3-1c3-1 7 1 7 4v1l3-1c3-1 7 1 7 5v1l2-.5c3-.5 6 2 6 6v12c0 14-10 24-24 24h-4c-9 0-15-4-19-12L4 52c-2-3-1-7 2-9 3-2 7-1 9 2l2 3V11c0-4 3-7 7-7z" fill="#fff" stroke="#2B1D14" stroke-width="3.5" stroke-linejoin="round"/><path d="M31 40v12M41 42v10M51 44v8" stroke="#2B1D14" stroke-width="2.5" stroke-linecap="round" opacity=".5"/></svg>';
 
@@ -83,7 +81,7 @@ async function startGame(myColor) {
   S.myColor = myColor;
   const others = ORDER.filter((c) => c !== myColor);
   const cpuColor = others[Math.floor(Math.random() * others.length)];
-  S.gameOpts = { colors: [myColor, cpuColor], names: ['You', 'CPU'], seed: (Math.random() * 2 ** 31) | 0 };
+  S.gameOpts = { colors: [myColor, cpuColor], names: ['You', 'CPU'], seed: (Math.random() * 2 ** 31) | 0, first: 0 }; // the youngest player goes first
   S.game = new Game(S.gameOpts);
   S.it = S.game.play();
   Object.assign(S, { pending: null, passUntilTurn: 0, lastTurn: 0, lastStepKey: null, sel: null, queued: [], askedBanner: '', r: null, answers: [], undoFloor: 0 });
@@ -99,7 +97,7 @@ async function startGame(myColor) {
   const first = S.game.active === 0;
   await overlay(`<div class="sheet"><h2>Your opponent plays ${COLORS[cpuColor].deck}</h2>
     <div class="cards"><div>${cardFace(DECK_INFO[cpuColor].hero)}</div></div>
-    <p>${DECK_INFO[cpuColor].blurb}<br>${first ? 'You go first.' : 'The CPU goes first.'}</p>
+    <p>${DECK_INFO[cpuColor].blurb}<br>You go first: the youngest wizard always does.</p>
     <div class="row-btns"><button class="btn" data-a="go"><i class="bi" style="${iconStyle('play')}"></i>Shuffle up</button></div></div>`, { go: () => 'go' });
   sfx.play('draw');
   drive();
@@ -261,8 +259,8 @@ async function stepCues(d) {
   if (key === S.lastStepKey) return;
   S.lastStepKey = key;
   const color = g.active === 0 ? YOU : CPU;
-  if (g.step === 'main1' && g.active === 0 && S.passUntilTurn !== g.turn) await banner('sorcery', 'Play!', color, 600, 'phase');
-  if (g.step === 'end') await banner('moon', 'Night night!', '#6c5ce7', 520, 'night');
+  if (g.step === 'main1' && g.active === 0 && S.passUntilTurn !== g.turn) await banner('sorcery', 'Land and play!', color, 650, 'phase');
+  if (g.step === 'end') await banner('moon', 'Done!', '#6c5ce7', 520, 'night');
 }
 
 // The first time you're asked to attack or block this turn, say so.
@@ -1213,7 +1211,7 @@ async function showFx() {
       case 'draw': {
         sfx.play('draw');
         const mine = f.player === 0;
-        if (mine && g.step === 'draw') { banner('draw', 'Draw!', YOU, 500); }
+        if (mine && g.step === 'draw') { banner('draw', 'Wake up, draw!', YOU, 600); }
         await flyCard($(`#deck${f.player}`), mine ? $('#hand') : $('#oppHand'), cardBack(), mine ? 520 : 380);
         break;
       }
