@@ -5,10 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tiny Wizards Duel</title>
 <meta name="robots" content="noindex, nofollow">
+<meta name="cards" content="../tiny-wizards/">
 <meta name="description" content="Play a Tiny Wizards deck against the CPU, with the real Magic rules for every card.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Comic+Neue:ital,wght@0,400;0,700;1,400&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&family=Comic+Neue:ital,wght@0,400;0,700;1,400&display=swap">
+<link rel="icon" href="icons/sorcery.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -34,12 +36,12 @@
           <li>The youngest wizard goes first (here, that's you) and skips their first draw.</li>
           <li>Every turn, say the chant: <b>Wake up, draw, land, play, fight, done!</b> The symbols in the middle of the table follow it.</li>
           <li>One land per turn. Each land gives 1 mana, so a card costing 3 needs 3 lands.</li>
-          <li>New creatures need a turn to get ready before they attack (Thunder Giant can attack right away).</li>
-          <li>When you're attacked, pick who blocks. Cards marked "Any time!" can be played on either turn, even in answer to another card.</li>
+          <li>New creatures need a turn to get ready before they attack, unless they have haste.</li>
+          <li>When you're attacked, pick who blocks. Instants can be played on either turn, even in answer to another card.</li>
           <li>Lands sit on the left, everything else on the right. Changed your mind? "Go back" undoes your last choice.</li>
-          <li>Every card works exactly like the real Magic card named under its title.</li>
+          <li>Every card plays exactly like the real Magic card. When a card has a simpler name, the real one is printed small under it.</li>
         </ul>
-        <p class="menu-links"><a href="rules.html" target="_blank" rel="noopener">Full rules and deck lists for grown-ups</a> (<a href="https://drive.google.com/file/d/1TC6nh1qktGjjnSNFSg1-JWB1iE8i-T4x/view" target="_blank" rel="noopener">PDF</a>) · <a href="https://drive.google.com/file/d/11jL7T2qh3JNIFBKTit7D8DRHTYxgJomf/view" target="_blank" rel="noopener">Printable cards (PDF)</a></p>
+        <p class="menu-links"><a href="../tiny-wizards/" target="_blank" rel="noopener">Print the cards, translate them, or suggest a new one</a></p>
       </details>
     </div>
   </section>
@@ -48,7 +50,7 @@
     <div class="pbar opp">
       <div class="avatar" id="av1" data-player="1"><div class="hero"></div><div class="heart"><i></i><span id="life1">20</span></div></div>
       <div class="who"><b id="name1">CPU</b><span id="info1"></span><div class="zones"><button class="zone-btn" id="gy1">Graveyard</button></div></div>
-      <div class="deck-pile" id="deck1"><div class="card back"><div class="art" style="background-image:url(art/back.jpg)"></div></div><span class="count" id="decknum1"></span></div>
+      <div class="deck-pile" id="deck1"><div class="card back"><i class="o-w"></i><i class="o-u"></i><i class="o-b"></i><i class="o-r"></i><i class="o-g"></i></div><span class="count" id="decknum1"></span></div>
       <div class="opp-hand" id="oppHand"></div>
       <div class="pbar-spacer"></div>
     </div>
@@ -68,7 +70,7 @@
     <div class="me-bottom">
       <div class="pbar me">
         <div class="avatar" id="av0" data-player="0"><div class="hero"></div><div class="heart"><i></i><span id="life0">20</span></div></div>
-        <div class="deck-pile" id="deck0"><div class="card back"><div class="art" style="background-image:url(art/back.jpg)"></div></div><span class="count" id="decknum0"></span></div>
+        <div class="deck-pile" id="deck0"><div class="card back"><i class="o-w"></i><i class="o-u"></i><i class="o-b"></i><i class="o-r"></i><i class="o-g"></i></div><span class="count" id="decknum0"></span></div>
         <div class="who"><b id="name0">You</b><span id="info0"></span><div class="zones"><button class="zone-btn" id="gy0">Graveyard</button></div></div>
       </div>
       <div class="hand" id="hand"></div>

@@ -1,12 +1,7 @@
-// Screen, input, sound and pacing. The engine yields decisions; the CPU
-// answers its own, and this file turns yours into taps and drags.
-// Made for small kids: every phase announces itself with a big symbol and a
-// sound, cards are dragged where they go, creatures are pushed up to attack,
-// and a pointing hand shows what to do when nothing happens for a moment.
 import { Game, STEPS } from './engine.js';
 import { decide, fight } from './ai.js';
-import { CARDS, COLORS, deckList } from './cards.js';
-import { cardFace, cardMini, cardBack, iconStyle, CUSTOM_ICONS } from './card-view.js';
+import { CARDS, COLORS, DECKS, deckList, loadCards } from './cards.js';
+import { cardFace, cardMini, cardBack, iconStyle, artStyle, CUSTOM_ICONS } from './card-view.js';
 import * as sfx from './sfx.js';
 
 const $ = (s) => document.querySelector(s);
@@ -14,13 +9,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const HOVER = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const ORDER = ['W', 'U', 'B', 'R', 'G'];
 const COLOR_KEY = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
-const DECK_INFO = {
-  W: { hero: 'W06' }, U: { hero: 'U05' }, B: { hero: 'B07' }, R: { hero: 'R07' }, G: { hero: 'G07' },
-};
-for (const c of Object.keys(DECK_INFO)) DECK_INFO[c].blurb = `"${COLORS[c].plan}"`;
+const cardsBase = new URL(new URLSearchParams(location.search).get('cards') || document.querySelector('meta[name="cards"]').content, location.href).href;
+document.head.insertAdjacentHTML('beforeend', `<link rel="stylesheet" href="${new URL('src/card.css', cardsBase).href}">`);
+try {
+  await loadCards({ base: cardsBase });
+} catch (e) {
+  document.querySelector('#decks').innerHTML = `<p class="load-error">The cards could not be loaded. Check your connection and reload the page.</p>`;
+  throw e;
+}
+const DECK_INFO = {};
+for (const c of ORDER) DECK_INFO[c] = { hero: DECKS[c].hero, blurb: COLORS[c].plan };
 const YOU = '#4fb4ff', CPU = '#ff7a5c';
-// The path a turn walks along: draw, play, fight, play, sleep.
-// The turn chant from the rules: Wake up, draw, land, play, fight, done!
 const PATH = [['draw', 'draw', 'Wake up and draw'], ['main1', 'sorcery', 'Land and play'], ['combat', 'first-strike', 'Fight'], ['main2', 'sorcery', 'Play more'], ['end', 'moon', 'Done']];
 const COMBAT_STEPS = new Set(['begin_combat', 'attackers', 'blockers', 'first_damage', 'damage', 'end_combat']);
 const HAND_SVG = '<svg viewBox="0 0 64 80" width="100%" height="100%"><path d="M24 4c4 0 7 3 7 7v25l3-1c3-1 7 1 7 4v1l3-1c3-1 7 1 7 5v1l2-.5c3-.5 6 2 6 6v12c0 14-10 24-24 24h-4c-9 0-15-4-19-12L4 52c-2-3-1-7 2-9 3-2 7-1 9 2l2 3V11c0-4 3-7 7-7z" fill="#fff" stroke="#2B1D14" stroke-width="3.5" stroke-linejoin="round"/><path d="M31 40v12M41 42v10M51 44v8" stroke="#2B1D14" stroke-width="2.5" stroke-linecap="round" opacity=".5"/></svg>';
@@ -31,22 +30,22 @@ const S = {
   hintTimer: 0, dragEndedAt: 0, askedBanner: '',
   gameOpts: null, r: null, answers: [], undoFloor: 0, noQuestions: false,
 };
-try { S.noQuestions = localStorage.getItem('tw-no-questions') === '1'; } catch { /* private mode */ }
-const HINT_DELAY = 10000; // the hand only shows after 10 s of no input
+try { S.noQuestions = localStorage.getItem('tw-no-questions') === '1'; } catch {  }
+const HINT_DELAY = 10000;
 
 function loadRecord() { try { return JSON.parse(localStorage.getItem('tw-record') || '{}'); } catch { return {}; } }
-function saveRecord(r) { try { localStorage.setItem('tw-record', JSON.stringify(r)); } catch { /* private mode */ } }
+function saveRecord(r) { try { localStorage.setItem('tw-record', JSON.stringify(r)); } catch {  } }
 document.addEventListener('pointerdown', () => sfx.unlock(), { capture: true });
 document.documentElement.style.setProperty('--heart-mask', CUSTOM_ICONS.heart);
 
-// =============== Menu ===============
 function renderMenu() {
   const rec = loadRecord();
   $('#decks').innerHTML = ORDER.map((c) => {
     const r = rec[c] || { w: 0, l: 0 };
-    return `<button class="deck${S.picked === c ? ' picked' : S.picked ? ' dim' : ''}" data-color="${c}" aria-pressed="${S.picked === c}">
+    const broken = DECKS[c].problems.length;
+    return `<button class="deck${S.picked === c ? ' picked' : S.picked ? ' dim' : ''}" data-color="${c}" aria-pressed="${S.picked === c}"${broken ? ` disabled title="${DECKS[c].problems.join('\n').replace(/"/g, '&quot;')}"` : ''}>
       ${cardFace(DECK_INFO[c].hero, { bare: true })}
-      <div class="deck-label c-${COLOR_KEY[c]}"><b>${COLORS[c].deck}</b><span>${DECK_INFO[c].blurb}</span>${r.w + r.l ? `<em>Your record: ${r.w} won, ${r.l} lost</em>` : ''}</div>
+      <div class="deck-label c-${COLOR_KEY[c]}"><b>${COLORS[c].deck}</b><span>${broken ? 'Coming soon: some of its cards are new to the game.' : DECK_INFO[c].blurb}</span>${r.w + r.l ? `<em>Your record: ${r.w} won, ${r.l} lost</em>` : ''}</div>
     </button>`;
   }).join('');
   const btn = $('#playBtn');
@@ -66,7 +65,7 @@ function renderMenu() {
 }
 $('#decks').addEventListener('click', (e) => {
   const b = e.target.closest('.deck');
-  if (!b) return;
+  if (!b || b.disabled) return;
   S.picked = b.dataset.color;
   sfx.play('tap');
   renderMenu();
@@ -76,19 +75,18 @@ $('#soundToggle').addEventListener('click', () => { sfx.setMuted(!sfx.isMuted())
 $('#qToggle').addEventListener('click', () => { setQuestions(S.noQuestions); sfx.play('tap'); renderMenu(); });
 $('#playBtn').addEventListener('click', () => { if (S.picked) { sfx.play('cast'); startGame(S.picked); } });
 
-// =============== Game start ===============
 async function startGame(myColor) {
   S.myColor = myColor;
-  const others = ORDER.filter((c) => c !== myColor);
+  const others = ORDER.filter((c) => c !== myColor && !DECKS[c].problems.length);
   const cpuColor = others[Math.floor(Math.random() * others.length)];
-  S.gameOpts = { colors: [myColor, cpuColor], names: ['You', 'CPU'], seed: (Math.random() * 2 ** 31) | 0, first: 0 }; // the youngest player goes first
+  S.gameOpts = { colors: [myColor, cpuColor], names: ['You', 'CPU'], seed: (Math.random() * 2 ** 31) | 0, first: 0 };
   S.game = new Game(S.gameOpts);
   S.it = S.game.play();
   Object.assign(S, { pending: null, passUntilTurn: 0, lastTurn: 0, lastStepKey: null, sel: null, queued: [], askedBanner: '', r: null, answers: [], undoFloor: 0 });
   S.pop.clear();
   $('#menu').hidden = true; $('#table').hidden = false;
   for (const [pl, c] of [[0, myColor], [1, cpuColor]]) {
-    $(`#av${pl} .hero`).style.backgroundImage = `url(art/${DECK_INFO[c].hero}.jpg)`;
+    $(`#av${pl} .hero`).style.cssText = artStyle(DECK_INFO[c].hero);
     $(`#av${pl}`).style.setProperty('--ring', pl === 0 ? YOU : CPU);
   }
   $('#name0').textContent = `You · ${COLORS[myColor].deck}`;
@@ -103,7 +101,6 @@ async function startGame(myColor) {
   drive();
 }
 
-// =============== Driver ===============
 async function drive() {
   const run = ++S.runId;
   const alive = () => run === S.runId;
@@ -144,7 +141,6 @@ async function drive() {
       manual = true;
     }
     if (d.type === 'priority' && d.player === 0) S.queued = ans.kind === 'cast' ? S.queued : [];
-    // every answer is kept, so "Go back" can replay the game up to any choice
     S.answers.push({ ans: ans == null ? ans : structuredClone(ans), manual });
     r = S.r = S.it.next(ans);
   }
@@ -153,10 +149,6 @@ async function drive() {
   gameOver();
 }
 
-// ---------- Go back: rewind your last choice ----------
-// The game is fully determined by its seed and the answers given, so going
-// back means building a fresh game and replaying every answer before your
-// last one. Only one step: after going back, the button waits for a new choice.
 function lastManual() {
   for (let i = S.answers.length - 1; i >= S.undoFloor; i--) if (S.answers[i].manual) return i;
   return -1;
@@ -165,7 +157,7 @@ function canUndo() { return !!S.game && !S.game.over && lastManual() >= 0; }
 async function undo() {
   const idx = lastManual();
   if (idx < 0) return;
-  S.runId++; // stop the running loop
+  S.runId++;
   clearHint(); closePopover();
   const o = $('#overlay'); o.hidden = true; o.innerHTML = ''; o.onclick = null;
   S.pending = null; S.resolve = null; S.sel = null; S.queued = []; S.beat = 0;
@@ -192,8 +184,6 @@ function cpuBeat(d, ans) {
   return 0;
 }
 
-// When to stop for you. Always at your first main phase; otherwise only when
-// you could do something that matters right now.
 function autoPass(d) {
   const g = S.game;
   const acts = d.actions;
@@ -232,14 +222,13 @@ function ask(d) {
 }
 function answer(ans) { if (S.resolve) S.resolve(ans); }
 
-// =============== Big symbols for each phase ===============
 async function banner(icon, word, color, ms = 700, sound = null, art = null) {
   const el = document.createElement('div');
   el.className = 'phase-banner';
   el.style.setProperty('--c', color);
   el.style.animationDuration = `${ms + 350}ms`;
   el.innerHTML = art
-    ? `<div class="pb-icon art" style="background-image:url(${art})"></div><b>${word}</b>`
+    ? `<div class="pb-icon art" style="${artStyle(art)}"></div><b>${word}</b>`
     : `<div class="pb-icon"><i class="mask-icon" style="${iconStyle(icon)}"></i></div><b>${word}</b>`;
   $('#table').appendChild(el);
   setTimeout(() => el.remove(), ms + 400);
@@ -253,7 +242,7 @@ async function stepCues(d) {
     S.lastTurn = g.turn; S.lastStepKey = null;
     render(d);
     const mine = g.active === 0;
-    await banner(null, mine ? 'Your turn!' : "CPU's turn", mine ? YOU : CPU, 950, mine ? 'turnYou' : 'turnCpu', `art/${DECK_INFO[g.players[g.active].color].hero}.jpg`);
+    await banner(null, mine ? 'Your turn!' : "CPU's turn", mine ? YOU : CPU, 950, mine ? 'turnYou' : 'turnCpu', DECK_INFO[g.players[g.active].color].hero);
   }
   const key = `${g.turn}:${g.step}`;
   if (key === S.lastStepKey) return;
@@ -263,7 +252,6 @@ async function stepCues(d) {
   if (g.step === 'end') await banner('moon', 'Done!', '#6c5ce7', 520, 'night');
 }
 
-// The first time you're asked to attack or block this turn, say so.
 async function askBanner(d) {
   const g = S.game;
   const key = `${g.turn}:${d.type}`;
@@ -272,7 +260,6 @@ async function askBanner(d) {
   if (d.type === 'blockers') { S.askedBanner = key; await banner('toughness', 'Block!', YOU, 750, 'block'); }
 }
 
-// =============== Rendering ===============
 function render(d = S.pending) {
   const g = S.game;
   if (!g) return;
@@ -340,7 +327,7 @@ function renderCreatures(pl) {
 }
 function landMini(code) {
   const c = CARDS[code].color;
-  return `<div class="card mini land-mini c-${COLOR_KEY[c]}" data-code="${code}"><div class="art" style="background-image:url(art/${code}.jpg)"></div><div class="edge"></div><i class="orb pip-${c}"></i></div>`;
+  return `<div class="card mini land-mini c-${COLOR_KEY[c]}" data-code="${code}"><div class="art" style="${artStyle(code)}"></div><div class="edge"></div><i class="orb pip-${c}"></i></div>`;
 }
 function renderLands(pl) {
   const g = S.game;
@@ -354,7 +341,6 @@ function renderLands(pl) {
     const layers = Array.from({ length: Math.min(n, 3) }, (_, i) => `<div class="stackcard" style="transform:translate(${i * 4}px, ${-i * 3}px)">${landMini(code)}</div>`).join('');
     return `<div class="pile${k.endsWith('-t') ? ' tapped-pile' : ''}${S.popLand === pl && !k.endsWith('-t') ? ' pop' : ''}" data-code="${code}"><div style="visibility:hidden">${landMini(code)}</div>${layers}<span class="count">${n}</span></div>`;
   }).join('');
-  // one glowing orb per land: bright = mana you can still use this turn
   const orbs = lands.map((l) => `<i class="pip-${CARDS[l.code].color}${l.tapped ? ' off' : ''}"></i>`).join('');
   $(`#lands${pl}`).innerHTML = `<div class="land-piles">${piles}</div>` + (lands.length ? `<span class="orbs" title="${lands.filter((l) => !l.tapped).length} mana left">${orbs}</span>` : '');
   if (S.popLand === pl) S.popLand = null;
@@ -391,7 +377,6 @@ function renderHand() {
   const legal = new Set(d?.type === 'priority' && d.player === 0 ? d.actions.filter((a) => a.kind !== 'activate').map((a) => a.id) : []);
   const myMain = g.active === 0 && (g.step === 'main1' || g.step === 'main2') && d?.type === 'priority';
   const cls = (id) => (legal.has(id) ? ' can' : myMain ? ' cant' : '');
-  // lands on the left as one pile per kind, spells fanned out on the right
   const landGroups = {};
   for (const c of hand) if (CARDS[c.code].type === 'land') (landGroups[c.code] = landGroups[c.code] || []).push(c);
   const lands = Object.values(landGroups).map((group) => {
@@ -418,7 +403,6 @@ function renderAvatars() {
   }
 }
 
-// Short words + a symbol, for a grown-up to read out.
 function promptInfo(d) {
   const g = S.game;
   if (g.over) return ['sorcery', g.winner === 0 ? 'You win!' : g.winner === 1 ? 'The CPU wins.' : 'Draw.'];
@@ -488,7 +472,6 @@ function renderActions() {
   $('#actions').innerHTML = btns.map(([label, act, cls, ic]) => `<button class="${cls}" data-act="${act}"><i class="bi" style="${iconStyle(ic)}"></i><span>${label}</span></button>`).join('');
 }
 
-// =============== Arrows ===============
 function centerOf(el, box) { const r = el.getBoundingClientRect(); return [r.left - box.left + r.width / 2, r.top - box.top + r.height / 2]; }
 function arrowPath(x1, y1, x2, y2, color, dash) {
   const mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - Math.abs(x2 - x1) * 0.15 - 20;
@@ -518,9 +501,8 @@ function drawArrows(extra = '') {
   svg.innerHTML = `<defs>${heads}</defs>${lines.join('')}${typeof extra === 'string' ? extra : ''}`;
 }
 
-// =============== Taps ===============
 $('#table').addEventListener('click', (e) => {
-  if (Date.now() - S.dragEndedAt < 350) return; // that was the end of a drag
+  if (Date.now() - S.dragEndedAt < 350) return;
   const g = S.game;
   const d = S.pending;
   const btn = e.target.closest('[data-act]');
@@ -584,7 +566,6 @@ function nope(el, why = '') {
   el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake');
   if (why) toast(el, why);
 }
-// A short bubble over a card, e.g. why it can't be played right now.
 function toast(el, text) {
   document.querySelectorAll('.toast').forEach((t) => t.remove());
   const box = $('#table').getBoundingClientRect();
@@ -610,7 +591,7 @@ function whyNot(code) {
   if (d.type !== 'instant' && !main) return myTurn ? 'Play this in your play step.' : 'Only on your turn.';
   const have = g.lands(0).filter((l) => !l.tapped).length;
   if (!g.canPay(0, d.cost)) return have < d.mv ? `Needs ${d.mv} mana. You have ${have}.` : `Needs ${d.mv} mana with the right colours.`;
-  if (d.targets && !g.hasTargets(0, d.targets)) return d.effect === 'grow3' ? 'Needs a creature to grow.' : d.effect === 'bite' ? 'Needs your creature and one of theirs.' : 'Needs a creature to aim at.';
+  if (d.targets && !g.hasTargets(0, d.targets)) return d.effect === 'grow' ? 'Needs a creature to grow.' : d.effect === 'bite' ? 'Needs your creature and one of theirs.' : 'Needs a creature to aim at.';
   return "You can't play this right now.";
 }
 function toggleAttack(id, on = null) {
@@ -645,13 +626,9 @@ function onAction(act) {
   }
 }
 
-// =============== Helper questions ===============
-// The game stops and asks when a choice looks like a mistake. Kids are
-// learning: the question explains why, and they still decide.
-const HARMFUL = new Set(['zap2', 'zap3', 'destroy', 'bounce', 'freeze']);
-const VERB = { zap2: 'zap', zap3: 'zap', destroy: 'destroy', bounce: 'send home', freeze: 'freeze' };
+const HARMFUL = new Set(['zap', 'destroy', 'bounce', 'freeze']);
+const VERB = { zap: 'zap', destroy: 'destroy', bounce: 'send home', freeze: 'freeze' };
 
-// Resolves 'yes', 'no', or 'skip' (questions turned off).
 function question({ title, text, codes = [], yes = 'Yes, do it', no = 'No, go back', yesIcon = 'check', noIcon = 'undo' }) {
   if (S.noQuestions) return Promise.resolve('skip');
   clearHint();
@@ -665,14 +642,14 @@ function question({ title, text, codes = [], yes = 'Yes, do it', no = 'No, go ba
 }
 function setQuestions(on) {
   S.noQuestions = !on;
-  try { localStorage.setItem('tw-no-questions', on ? '0' : '1'); } catch { /* private mode */ }
+  try { localStorage.setItem('tw-no-questions', on ? '0' : '1'); } catch {  }
 }
 
 function castQuestion(code) {
   const g = S.game;
   const d = CARDS[code];
   const mine = g.creatures(0), theirs = g.creatures(1);
-  if (d.effect === 'grow3') {
+  if (d.effect === 'grow') {
     if (!mine.length) return { title: `${d.name} needs a creature`, text: `${d.name} makes a creature bigger, but you don't have any creatures yet. It could only grow the CPU's creature. Play it anyway?`, codes: [code] };
     if (!g.combat && !g.stack.length) return { title: 'Save it for a fight?', text: `${d.name} only lasts until the end of this turn, so it works best while your creature is fighting. Play it now anyway?`, codes: [code] };
   }
@@ -689,12 +666,12 @@ function targetQuestion(code, kind, ref) {
   const p = ref.t === 'perm' ? g.perm(ref.id) : null;
   const mine = ref.t === 'player' ? ref.p === 0 : p?.controller === 0;
   if (HARMFUL.has(effect) && mine) {
-    if (kind === 'trigger' && !g.creatures(1).length) return null; // it has to pick one of yours
+    if (kind === 'trigger' && !g.creatures(1).length) return null;
     return ref.t === 'player'
       ? { title: "That's you!", text: `${d.name} would ${VERB[effect]} you. Are you sure?`, codes: [code] }
       : { title: `That's your ${g.name(p)}!`, text: `${d.name} would ${VERB[effect]} your own ${g.name(p)}. Are you sure?`, codes: [code, p.code] };
   }
-  if (effect === 'grow3' && p && !mine) return { title: `That's the CPU's ${g.name(p)}!`, text: `${d.name} would make the CPU's ${g.name(p)} stronger. Are you sure?`, codes: [code, p.code] };
+  if (effect === 'grow' && p && !mine) return { title: `That's the CPU's ${g.name(p)}!`, text: `${d.name} would make the CPU's ${g.name(p)} stronger. Are you sure?`, codes: [code, p.code] };
   return null;
 }
 
@@ -788,11 +765,10 @@ async function blockWithCare() {
   answer(blocks);
 }
 
-// =============== Drags: cards up to play, creatures up to attack, blockers onto attackers ===============
 let drag = null;
 $('#table').addEventListener('pointerdown', (e) => {
   clearHint();
-  if (S.pending?.player === 0) scheduleHint(); // still waiting: the hand may come back after another 10 s
+  if (S.pending?.player === 0) scheduleHint();
   const d = S.pending;
   if (!d || d.player !== 0 || e.button > 0) return;
   const hand = e.target.closest('.hand-card');
@@ -807,8 +783,7 @@ $('#table').addEventListener('pointerdown', (e) => {
   } else if (slot && d.type === 'blockers' && d.options[+slot.dataset.perm]) {
     drag = { ...base, kind: 'block', el: slot, id: +slot.dataset.perm };
   }
-  // keep the finger on this card even if the browser wants to scroll or the card moves
-  if (drag) { drag.lastX = e.clientX; drag.lastY = e.clientY; try { drag.el.setPointerCapture(e.pointerId); } catch { /* not supported */ } }
+  if (drag) { drag.lastX = e.clientX; drag.lastY = e.clientY; try { drag.el.setPointerCapture(e.pointerId); } catch {  } }
 });
 addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.pid) return;
@@ -819,8 +794,6 @@ addEventListener('pointermove', (e) => {
   moveDrag(drag, e, dx, dy);
 });
 addEventListener('pointerup', (e) => { if (drag && e.pointerId === drag.pid) endDrag(e); });
-// Phones sometimes cancel a touch halfway (they decide it was a scroll). If the
-// card was already moving, finish the drop where the finger was.
 addEventListener('pointercancel', (e) => {
   if (!drag || e.pointerId !== drag.pid) return;
   if (drag.moved) endDrag({ clientX: drag.lastX, clientY: drag.lastY });
@@ -829,17 +802,14 @@ addEventListener('pointercancel', (e) => {
 document.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
 $('#table').addEventListener('contextmenu', (e) => { if (e.target.closest('.hand-card, .slot')) e.preventDefault(); });
 
-// Where a dragged card may land. Harmful spells only light up the other
-// side and helpful ones only yours, so a toddler can't zap themselves by
-// accident. (Tapping still offers every legal target.)
-const HELPFUL = new Set(['grow3']);
+const HELPFUL = new Set(['grow']);
 function dropTargetsFor(code) {
   const d = CARDS[code];
   if (!d.targets) return [];
   const g = S.game;
   const all = g.targetOptions(0, d.targets[d.targets.length - 1]).concat(d.targets.length > 1 ? g.targetOptions(0, d.targets[0]) : []);
   const mine = (r) => (r.t === 'player' ? r.p === 0 : g.perm(r.id)?.controller === 0);
-  if (d.effect === 'bite') return all; // your biter and their creature
+  if (d.effect === 'bite') return all;
   return all.filter((r) => (HELPFUL.has(d.effect) ? mine(r) : !mine(r)));
 }
 function refEl(r) { return r.t === 'player' ? $(`#av${r.p}`) : r.t === 'perm' ? document.querySelector(`[data-perm="${r.id}"]`) : null; }
@@ -884,7 +854,7 @@ function cleanupDrag(dr) {
 function endDrag(e) {
   const dr = drag;
   drag = null;
-  if (!dr.moved) return; // a tap: the click handler takes it
+  if (!dr.moved) return;
   S.dragEndedAt = Date.now();
   cleanupDrag(dr);
   const under = document.elementFromPoint(e.clientX, e.clientY);
@@ -892,7 +862,7 @@ function endDrag(e) {
   if (!d) return;
   if (dr.kind === 'hand') {
     const handTop = $('#hand').getBoundingClientRect().top;
-    if (e.clientY > handTop + 10) { toast(dr.el, 'Drag it up onto the table!'); render(); return; } // dropped back in the hand
+    if (e.clientY > handTop + 10) { toast(dr.el, 'Drag it up onto the table!'); render(); return; }
     const def = CARDS[dr.el.dataset.code];
     const slot = under?.closest('.slot');
     const av = under?.closest('.avatar');
@@ -911,7 +881,6 @@ function endDrag(e) {
   }
 }
 
-// =============== The pointing hand ===============
 function clearHint() {
   clearTimeout(S.hintTimer);
   document.querySelectorAll('.hint-hand, .hint-card').forEach((x) => x.remove());
@@ -921,8 +890,6 @@ function scheduleHint() {
   if (!S.pending || S.pending.player !== 0) return;
   S.hintTimer = setTimeout(showHint, HINT_DELAY);
 }
-// The hand shows what the CPU's brain would do in your place: the same
-// decide() the bot plays with. It only shows; the child still chooses.
 function showHint() {
   const d = S.pending;
   const g = S.game;
@@ -986,11 +953,10 @@ function permNote(p) {
   if (p.damage) bits.push(`${p.damage} damage`);
   if (p.frozen) bits.push("frozen: won't wake up next turn");
   if (p.sick && !g.has(p, 'haste')) bits.push('just arrived, attacks next turn');
-  if (p.token) bits.push('Helper token');
+  if (p.token) bits.push('token');
   return bits.length ? `${g.name(p)} is ${g.power(p)}/${g.toughness(p)} · ${bits.join(' · ')}` : '';
 }
 
-// hover zoom (mouse)
 if (HOVER) {
   document.addEventListener('mouseover', (e) => {
     const el = e.target.closest('#table [data-code], .sheet [data-code]');
@@ -1007,7 +973,6 @@ if (HOVER) {
   });
 }
 
-// =============== Popovers and sheets ===============
 function closePopover() { document.querySelectorAll('.popover').forEach((x) => x.remove()); }
 function abilityPopover(slotEl, act) {
   const box = $('#table').getBoundingClientRect();
@@ -1034,7 +999,7 @@ function overlay(html, handlers = {}) {
         const v = handlers[b.dataset.a](b);
         if (v !== undefined) {
           o.hidden = true; o.innerHTML = ''; o.onclick = null; sfx.play('tap'); resolve(v);
-          if (S.pending?.player === 0) scheduleHint(); // still your move: restart the 10 s hint timer
+          if (S.pending?.player === 0) scheduleHint();
         }
         return;
       }
@@ -1130,7 +1095,7 @@ async function gameOver() {
   if (g.winner !== null) recordResult(won);
   sfx.play(won ? 'win' : 'lose');
   await sleep(500);
-  const p = overlay(`<div class="sheet end-sheet"><div class="pb-icon big ${won ? 'win' : 'lose'}" style="background-image:url(art/${DECK_INFO[g.players[g.winner ?? 0].color].hero}.jpg)"></div>
+  const p = overlay(`<div class="sheet end-sheet"><div class="pb-icon big ${won ? 'win' : 'lose'}" style="${artStyle(DECK_INFO[g.players[g.winner ?? 0].color].hero)}"></div>
     <h2>${won ? 'You win!' : g.winner === 1 ? 'The CPU wins' : 'Draw'}</h2>
     <p>${COLORS[g.players[0].color].deck} vs ${COLORS[g.players[1].color].deck} · ${g.turn} turns · life ${g.players[0].life} to ${g.players[1].life}</p>
     <div class="row-btns"><button class="btn" data-a="again"><i class="bi" style="${iconStyle('again')}"></i>Play again</button><button class="btn ghost" data-a="menu"><i class="bi" style="${iconStyle('home')}"></i>New deck</button></div></div>`,
@@ -1142,9 +1107,6 @@ async function gameOver() {
   renderMenu();
 }
 
-// =============== Effects with sound ===============
-// Each attacker flies at whatever it hits (a blocker, or the player's
-// portrait) and springs back; blockers swing back a beat later.
 async function swing(strikes) {
   const box = $('#table').getBoundingClientRect();
   const slotOf = (id) => document.querySelector(`[data-perm="${id}"]`);

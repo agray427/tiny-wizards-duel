@@ -1,8 +1,6 @@
-// Sound effects made with Web Audio (no files). Browsers only allow sound
-// after the first tap, so unlock() runs on the first click.
 let ctx = null, master = null;
 let muted = false;
-try { muted = localStorage.getItem('tw-muted') === '1'; } catch { /* private mode */ }
+try { muted = localStorage.getItem('tw-muted') === '1'; } catch {  }
 
 export function unlock() {
   try {
@@ -16,7 +14,7 @@ export function unlock() {
   } catch { ctx = null; }
 }
 export function isMuted() { return muted; }
-export function setMuted(m) { muted = m; try { localStorage.setItem('tw-muted', m ? '1' : '0'); } catch { /* ignore */ } }
+export function setMuted(m) { muted = m; try { localStorage.setItem('tw-muted', m ? '1' : '0'); } catch {  } }
 
 function env(g, t0, vol, attack, dur) {
   g.gain.setValueAtTime(0.0001, t0);
@@ -88,5 +86,5 @@ const SOUNDS = {
 
 export function play(name) {
   if (muted || !ctx || !SOUNDS[name]) return;
-  try { SOUNDS[name](); } catch { /* ignore audio errors */ }
+  try { SOUNDS[name](); } catch {  }
 }

@@ -1,11 +1,3 @@
-// Tiny Wizards rules engine. Plays by the real Magic rules for the cards in
-// the set: turn steps, priority and the stack, combat with first strike,
-// trample, deathtouch and lifelink, state-based actions, London mulligan.
-//
-// The game runs as a generator: `game.play()` yields a decision object
-// whenever a player must choose something, and takes the answer back through
-// `next(answer)`. Both the CPU and the screen answer the same decisions.
-
 import { CARDS, deckList } from './cards.js';
 
 export class GameOver extends Error {}
@@ -29,8 +21,6 @@ export const STEPS = [
 ];
 
 export class Game {
-  // freeMulligans (Tiny Wizards house rule): a mulligan is a fresh 7 cards
-  // with nothing put on the bottom. Off = the London mulligan.
   constructor({ colors, names = ['You', 'CPU'], seed = Date.now(), first = null, maxTurns = 80, freeMulligans = true }) {
     this.freeMulligans = freeMulligans;
     this.rand = rng(seed);
@@ -50,13 +40,12 @@ export class Game {
     this.combat = null;
     this.pendingTriggers = [];
     this.log = [];
-    this.fx = []; // short-lived visual events for the screen
+    this.fx = [];
     this.over = false;
-    this.winner = undefined; // player index, or null for a draw
+    this.winner = undefined;
     this.maxTurns = maxTurns;
   }
 
-  // ---------- small helpers ----------
   newCard(code, owner) { return { id: this.uid++, code, owner }; }
   def(x) { return CARDS[x.code]; }
   perm(id) { return this.battlefield.find((p) => p.id === id); }
@@ -88,7 +77,6 @@ export class Game {
     return card ? this.name(card) : 'a card';
   }
 
-  // ---------- mana ----------
   untappedMana(pl) {
     const m = { W: 0, U: 0, B: 0, R: 0, G: 0 };
     for (const l of this.lands(pl)) if (!l.tapped) m[CARDS[l.code].color]++;
@@ -108,7 +96,6 @@ export class Game {
     for (const k of MANA) {
       for (let i = 0; i < (cost[k] || 0); i++) lands.find((l) => !l.tapped && CARDS[l.code].color === k).tapped = true;
     }
-    // generic: tap the colour we have most of first, so coloured mana stays open
     for (let i = 0; i < cost.generic; i++) {
       const m = this.untappedMana(pl);
       const best = MANA.filter((k) => m[k] > 0).sort((a, b) => m[b] - m[a])[0];
@@ -116,7 +103,6 @@ export class Game {
     }
   }
 
-  // ---------- zones ----------
   draw(pl, n = 1) {
     const P = this.players[pl];
     for (let i = 0; i < n; i++) {
@@ -140,10 +126,9 @@ export class Game {
     return p;
   }
   leave(p, zone) {
-    // A permanent that leaves becomes a new object (its id is gone for good).
     this.battlefield = this.battlefield.filter((x) => x !== p);
     if (this.combat) this.removeFromCombat(p.id);
-    if (p.token) return; // tokens cease to exist anywhere but the battlefield
+    if (p.token) return;
     const card = this.newCard(p.code, p.owner);
     this.players[p.owner][zone].push(card);
   }
@@ -155,8 +140,6 @@ export class Game {
   }
   destroy(p) { this.leave(p, 'graveyard'); }
 
-  // ---------- damage and life ----------
-  // source: { controller, kw: [...] }  (last known information)
   damage(source, ref, n) {
     if (n <= 0) return;
     if (ref.t === 'player') {
@@ -176,7 +159,6 @@ export class Game {
     this.fx.push({ kind: 'heal', ref: { t: 'player', p: pl }, n });
   }
 
-  // ---------- state-based actions ----------
   checkSBA() {
     for (;;) {
       const losers = this.players.filter((P) => P.life <= 0 || P.drewFromEmpty);
@@ -192,7 +174,6 @@ export class Game {
     }
   }
 
-  // ---------- targets ----------
   targetOptions(pl, spec) {
     const cr = this.creatures();
     switch (spec) {
@@ -211,7 +192,6 @@ export class Game {
   stillLegal(pl, spec, ref) { return this.targetOptions(pl, spec).some((o) => this.sameRef(o, ref)); }
   hasTargets(pl, specs = []) { return specs.every((s) => this.targetOptions(pl, s).length >= this.specRange(s)[0]); }
 
-  // ---------- what a player may do with priority ----------
   legalActions(pl) {
     const out = [];
     const sorcerySpeed = pl === this.active && (this.step === 'main1' || this.step === 'main2') && !this.stack.length;
@@ -228,7 +208,6 @@ export class Game {
     return out;
   }
 
-  // ================= the game =================
   *play() {
     try {
       yield* this.setup();
@@ -273,7 +252,6 @@ export class Game {
     if (this.turn > this.maxTurns) { this.over = true; this.winner = null; this.say('The game is a draw (turn limit).', 'big'); throw new GameOver(); }
     this.landPlayed = false;
     this.say(`Turn ${this.turn}: ${this.players[a].name}`, 'turn', a);
-    // untap
     this.step = 'untap';
     for (const p of this.battlefield) {
       if (p.controller !== a) continue;
@@ -289,7 +267,6 @@ export class Game {
     yield* this.combatPhase();
     yield* this.stepWithPriority('main2');
     yield* this.stepWithPriority('end');
-    // cleanup
     this.step = 'cleanup';
     const P = this.players[a];
     if (P.hand.length > 7) {
@@ -307,9 +284,6 @@ export class Game {
 
   *stepWithPriority(step) { this.step = step; yield* this.priority(); }
 
-  // Priority: the active player first. Both passing in a row resolves the top
-  // of the stack (then the active player gets priority again) or, with an
-  // empty stack, ends the step. Casting a spell passes priority for you.
   *priority() {
     let pl = this.active;
     let passes = 0;
@@ -348,7 +322,7 @@ export class Game {
       refs = refs.filter((r, k) => refs.findIndex((x) => this.sameRef(x, r)) === k).slice(0, max);
       if (refs.length < min) {
         if (cancellable) return null;
-        refs = options.slice(0, min); // a trigger must pick something
+        refs = options.slice(0, min);
       }
       chosen.push(refs);
     }
@@ -374,7 +348,7 @@ export class Game {
       if (!targets || !this.canPay(pl, d.cost)) return false;
       this.pay(pl, d.cost);
       P.hand = P.hand.filter((c) => c !== card);
-      const obj = { sid: this.uid++, kind: 'spell', card, code: card.code, controller: pl, specs: d.targets || [], targets, effect: d.effect };
+      const obj = { sid: this.uid++, kind: 'spell', card, code: card.code, controller: pl, specs: d.targets || [], targets, effect: d.effect, n: d.n, gain: d.gain, pump: d.pump, token: d.tokenCode };
       this.stack.push(obj);
       this.fx.push({ kind: 'cast', code: card.code, player: pl });
       this.say(`${P.name} ${this.verb(pl, 'cast')} ${d.name}${this.targetText(targets)}.`, 'cast', pl);
@@ -385,9 +359,9 @@ export class Game {
       const ab = CARDS[src.code].ability;
       if (!this.canPay(pl, ab.cost)) return false;
       this.pay(pl, ab.cost);
-      this.stack.push({ sid: this.uid++, kind: 'ability', code: src.code, sourceId: src.id, controller: pl, specs: [], targets: [], effect: ab.effect, label: ab.label });
+      this.stack.push({ sid: this.uid++, kind: 'ability', code: src.code, sourceId: src.id, controller: pl, specs: [], targets: [], effect: ab.effect, n: ab.n, label: ab.label });
       this.fx.push({ kind: 'breath', id: src.id, player: pl });
-      this.say(`${P.name} ${this.verb(pl, 'use')} ${this.name(src)}'s Fire Breath.`, 'cast', pl);
+      this.say(`${P.name} ${this.verb(pl, 'use')} ${this.name(src)}'s ${ab.label}.`, 'cast', pl);
       return true;
     }
     return false;
@@ -398,8 +372,6 @@ export class Game {
     return refs.length ? ' → ' + refs.map((r) => this.refLabel(r)).join(' and ') : '';
   }
 
-  // Enters-the-battlefield triggers go on the stack before anyone gets
-  // priority: the active player's first, so the other player's resolve first.
   *putTriggersOnStack() {
     while (this.pendingTriggers.length) {
       const list = this.pendingTriggers.splice(0);
@@ -409,7 +381,7 @@ export class Game {
         const specs = d.etb.targets || [];
         if (!this.hasTargets(tr.controller, specs)) { this.say(`${d.name}'s ability has nothing to target.`); continue; }
         const targets = yield* this.chooseTargets(tr.controller, specs, { code: tr.code, kind: 'trigger' }, null, false);
-        this.stack.push({ sid: this.uid++, kind: 'trigger', code: tr.code, sourceId: tr.sourceId, controller: tr.controller, specs, targets, effect: d.etb.effect });
+        this.stack.push({ sid: this.uid++, kind: 'trigger', code: tr.code, sourceId: tr.sourceId, controller: tr.controller, specs, targets, effect: d.etb.effect, n: d.etb.n, gain: d.etb.gain, pump: d.etb.pump, token: d.etb.token });
         this.say(`${d.name}'s ability${this.targetText(targets)}.`, 'trigger', tr.controller);
       }
     }
@@ -439,16 +411,15 @@ export class Game {
     const src = this.perm(obj.sourceId);
     const sourceInfo = { controller: pl, kw: obj.kind === 'spell' ? [] : CARDS[obj.code].kw };
     switch (obj.effect) {
-      case 'tokens2': case 'token1': {
-        const n = obj.effect === 'tokens2' ? 2 : 1;
-        for (let i = 0; i < n; i++) this.enter('WT', pl, pl, true);
-        this.say(`${P.name} ${this.verb(pl, 'get')} ${n === 2 ? 'two Helpers' : 'a Helper'}.`, 'enter', pl);
+      case 'tokens': {
+        for (let i = 0; i < obj.n; i++) this.enter(obj.token, pl, pl, true);
+        this.say(`${P.name} ${this.verb(pl, 'get')} ${obj.n === 1 ? `a ${CARDS[obj.token].name}` : `${obj.n} ${CARDS[obj.token].name}s`}.`, 'enter', pl);
         break;
       }
-      case 'gain3': this.gain(pl, 3); this.say(`${P.name} ${this.verb(pl, 'gain')} 3 life.`, 'heal', pl); break;
-      case 'draw1': this.draw(pl, 1); this.say(`${P.name} ${this.verb(pl, 'draw')} a card.`, 'info', pl); break;
+      case 'gain': this.gain(pl, obj.n); this.say(`${P.name} ${this.verb(pl, 'gain')} ${obj.n} life.`, 'heal', pl); break;
+      case 'draw': this.draw(pl, obj.n); this.say(`${P.name} ${this.verb(pl, 'draw')} ${obj.n === 1 ? 'a card' : `${obj.n} cards`}.`, 'info', pl); break;
       case 'bounce':
-        for (const r of t) { const p = this.perm(r.id); this.say(`${this.name(p)} goes back to ${p.token ? 'nowhere (Helpers vanish)' : 'its owner\'s hand'}.`, 'info'); this.fx.push({ kind: 'bounce', id: p.id }); this.leave(p, 'hand'); }
+        for (const r of t) { const p = this.perm(r.id); this.say(`${this.name(p)} goes back to ${p.token ? 'nowhere (tokens vanish)' : 'its owner\'s hand'}.`, 'info'); this.fx.push({ kind: 'bounce', id: p.id }); this.leave(p, 'hand'); }
         break;
       case 'freeze':
         for (const r of t) { const p = this.perm(r.id); p.tapped = true; p.frozen = true; this.fx.push({ kind: 'freeze', id: p.id }); this.say(`${this.name(p)} is frozen.`, 'info'); }
@@ -463,17 +434,15 @@ export class Game {
           this.say(`${P.name} ${this.verb(pl, 'take')} ${this.name(card)} back from the graveyard.`, 'info', pl);
         }
         break;
-      case 'drain3':
-        for (const r of t) { this.players[r.p].life -= 3; this.fx.push({ kind: 'hurt', ref: r, n: 3 }); this.say(`${this.players[r.p].name} ${this.verb(r.p, 'lose')} 3 life.`, 'hurt', r.p); }
-        this.gain(pl, 3);
+      case 'drain':
+        for (const r of t) { this.players[r.p].life -= obj.n; this.fx.push({ kind: 'hurt', ref: r, n: obj.n }); this.say(`${this.players[r.p].name} ${this.verb(r.p, 'lose')} ${obj.n} life.`, 'hurt', r.p); }
+        this.gain(pl, obj.gain);
         break;
-      case 'zap2': case 'zap3': {
-        const n = obj.effect === 'zap2' ? 2 : 3;
-        for (const r of t) { this.say(`${CARDS[obj.code].name} zaps ${this.refLabel(r)} for ${n}.`, 'hurt'); this.damage(sourceInfo, r, n); }
+      case 'zap':
+        for (const r of t) { this.say(`${CARDS[obj.code].name} zaps ${this.refLabel(r)} for ${obj.n}.`, 'hurt'); this.damage(sourceInfo, r, obj.n); }
         break;
-      }
-      case 'grow3':
-        for (const r of t) { const p = this.perm(r.id); p.pumpP += 3; p.pumpT += 3; this.say(`${this.name(p)} grows to ${this.power(p)}/${this.toughness(p)}.`, 'info'); }
+      case 'grow':
+        for (const r of t) { const p = this.perm(r.id); p.pumpP += obj.pump[0]; p.pumpT += obj.pump[1]; this.say(`${this.name(p)} grows to ${this.power(p)}/${this.toughness(p)}.`, 'info'); }
         break;
       case 'bite': {
         const [mine, theirs] = legal;
@@ -481,16 +450,15 @@ export class Game {
           const a = this.perm(mine[0].id), b = this.perm(theirs[0].id);
           this.say(`${this.name(a)} bites ${this.name(b)} for ${this.power(a)}.`, 'hurt');
           this.damage({ controller: pl, kw: CARDS[a.code].kw }, theirs[0], this.power(a));
-        } else this.say('Bite! does nothing: a target is gone.');
+        } else this.say(`${CARDS[obj.code].name} does nothing: a target is gone.`);
         break;
       }
       case 'firebreath':
-        if (src) { src.pumpP += 1; this.say(`${this.name(src)} is now ${this.power(src)}/${this.toughness(src)}.`, 'info'); }
+        if (src) { src.pumpP += obj.n; this.say(`${this.name(src)} is now ${this.power(src)}/${this.toughness(src)}.`, 'info'); }
         break;
     }
   }
 
-  // ---------- combat ----------
   *combatPhase() {
     const a = this.active, d = this.opp(a);
     yield* this.stepWithPriority('begin_combat');
@@ -546,9 +514,6 @@ export class Game {
     this.combat = null;
   }
 
-  // The attacker's damage goes to its blockers in the order that kills the
-  // most valuable ones first: lethal damage to each, then the rest to the
-  // player (trample) or the first blocker.
   orderBlockers(att, blockers) {
     return blockers.slice().sort((x, y) => (this.power(y) + this.toughness(y) * 0.5) - (this.power(x) + this.toughness(x) * 0.5));
   }
@@ -557,8 +522,8 @@ export class Game {
     const c = this.combat;
     const a = this.active, d = this.opp(a);
     const deals = (p) => kind === 'all' || (kind === 'first' ? this.has(p, 'firstStrike') : !this.has(p, 'firstStrike'));
-    const hits = []; // { source, ref, n }
-    const strikes = []; // who swings at whom, for the screen
+    const hits = [];
+    const strikes = [];
     for (const aid of c.attackers) {
       const A = this.perm(aid);
       if (!A || !deals(A)) continue;
