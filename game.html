@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tiny Wizards Duel</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="cards" content="../tiny-wizards/">
+<meta name="description" content="Play a Tiny Wizards deck against the CPU, with the real Magic rules for every card.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&family=Comic+Neue:ital,wght@0,400;0,700;1,400&display=swap">
+<link rel="icon" href="icons/sorcery.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <section id="menu" class="screen">
+    <div class="menu-inner">
+      <div class="logo">
+        <h1>Tiny Wizards Duel</h1>
+        <p>Pick your deck. The CPU gets one of the other four at random.</p>
+      </div>
+      <div class="decks" id="decks"></div>
+      <div class="menu-actions">
+        <button class="btn" id="playBtn" disabled>Pick a deck</button>
+        <button class="btn ghost small" id="soundToggle"></button>
+        <button class="btn ghost small" id="qToggle"></button>
+        <span class="record" id="record"></span>
+      </div>
+      <div class="deck-list" id="deckList" hidden></div>
+      <details class="rules-box">
+        <summary>How a game goes</summary>
+        <ul>
+          <li>Both wizards start with 20 life and 7 cards. Don't like your 7? Tap "New cards" for 7 fresh ones. Redraws are free.</li>
+          <li>The youngest wizard goes first (here, that's you) and skips their first draw.</li>
+          <li>Every turn, say the chant: <b>Wake up, draw, land, play, fight, done!</b> The symbols in the middle of the table follow it.</li>
+          <li>One land per turn. Each land gives 1 mana, so a card costing 3 needs 3 lands.</li>
+          <li>New creatures need a turn to get ready before they attack, unless they have haste.</li>
+          <li>When you're attacked, pick who blocks. Instants can be played on either turn, even in answer to another card.</li>
+          <li>Lands sit on the left, everything else on the right. Changed your mind? "Go back" undoes your last choice.</li>
+          <li>Every card plays exactly like the real Magic card. When a card has a simpler name, the real one is printed small under it.</li>
+        </ul>
+        <p class="menu-links"><a href="../tiny-wizards/" target="_blank" rel="noopener">Print the cards, translate them, or suggest a new one</a></p>
+      </details>
+    </div>
+  </section>
+
+  <section id="table" class="screen" hidden>
+    <div class="pbar opp">
+      <div class="avatar" id="av1" data-player="1"><div class="hero"></div><div class="heart"><i></i><span id="life1">20</span></div></div>
+      <div class="who"><b id="name1">CPU</b><span id="info1"></span><div class="zones"><button class="zone-btn" id="gy1">Graveyard</button></div></div>
+      <div class="deck-pile" id="deck1"><div class="card back"><i class="o-w"></i><i class="o-u"></i><i class="o-b"></i><i class="o-r"></i><i class="o-g"></i></div><span class="count" id="decknum1"></span></div>
+      <div class="opp-hand" id="oppHand"></div>
+      <div class="pbar-spacer"></div>
+    </div>
+    <div class="board opp">
+      <div class="row-zone lands-row" id="lands1"></div>
+      <div class="row-zone" id="creatures1"></div>
+    </div>
+    <div class="midline">
+      <div class="phase-path" id="phases"></div>
+      <div class="prompt" id="prompt"></div>
+      <div class="stack" id="stack"></div>
+    </div>
+    <div class="board me">
+      <div class="row-zone" id="creatures0"></div>
+      <div class="row-zone lands-row" id="lands0"></div>
+    </div>
+    <div class="me-bottom">
+      <div class="pbar me">
+        <div class="avatar" id="av0" data-player="0"><div class="hero"></div><div class="heart"><i></i><span id="life0">20</span></div></div>
+        <div class="deck-pile" id="deck0"><div class="card back"><i class="o-w"></i><i class="o-u"></i><i class="o-b"></i><i class="o-r"></i><i class="o-g"></i></div><span class="count" id="decknum0"></span></div>
+        <div class="who"><b id="name0">You</b><span id="info0"></span><div class="zones"><button class="zone-btn" id="gy0">Graveyard</button></div></div>
+      </div>
+      <div class="hand" id="hand"></div>
+      <div class="actions" id="actions"></div>
+    </div>
+    <svg id="arrows" aria-hidden="true"></svg>
+    <div id="zoom"></div>
+    <div class="top-tools">
+      <button class="sound-btn" id="soundBtn" aria-label="Turn sound on or off"><i class="mask-icon"></i><span>Sound on</span></button>
+      <button class="icon-btn" id="logBtn" aria-label="Game log"><i class="mask-icon"></i></button>
+      <button class="icon-btn" id="menuBtn" aria-label="Back to the deck menu"><i class="mask-icon"></i></button>
+    </div>
+    <div id="log" hidden></div>
+  </section>
+  <div id="overlay" class="overlay" hidden></div>
+</div>
+<script type="module" src="js/ui.js"></script>
+</body>
+</html>
